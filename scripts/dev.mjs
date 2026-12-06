@@ -5,17 +5,21 @@ import {randomBytes,scrypt as derive,timingSafeEqual,createHash} from 'node:cryp
 import {promisify} from 'node:util';
 import {api,isPlatformAdmin} from '../src/api.js';
 import {flushEmail,mailReady} from '../src/email.js';
+import {flushWhatsApp,whatsappReady} from '../src/whatsapp.js';
 import {openDatabase} from './local-db.mjs';
 const dir=resolve(process.env.RETAILPILOT_DATA_DIR||'.retailpilot');
 const inMemory=process.argv.includes('--memory');
 if(!inMemory)await mkdir(dir,{recursive:true});
 const DB=openDatabase(inMemory?':memory:':resolve(dir,'retail.sqlite')),sql=DB.raw;
-if(mailReady(process.env)){
+if(mailReady(process.env)||whatsappReady(process.env)){
  let draining=false;
  setInterval(async()=>{
    if(draining)return;
    draining=true;
-   try{await flushEmail({...process.env,DB})}catch{console.error('Email queue check failed.')}
+   try{
+     if(mailReady(process.env))await flushEmail({...process.env,DB});
+     if(whatsappReady(process.env))await flushWhatsApp({...process.env,DB});
+   }catch{console.error('Delivery queue check failed.')}
    finally{draining=false}
  },5000).unref();
 }

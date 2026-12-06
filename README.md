@@ -102,6 +102,12 @@ At checkout, select a customer with an email address and tick **Email receipt**.
 
 Owners can open **Settings → Email delivery** for queued, provider-accepted and failed counts. A provider acceptance records submission to Resend. Staff invitations also return a shareable link. Local delivery checks the durable queue every five seconds while the server is running. The Worker drains it on API traffic and supports a scheduled handler for deployments with a cron trigger. Transient errors retry with backoff and a stable provider idempotency key for up to 23 hours after the first attempt. Completed and failed jobs discard the email payload.
 
+## WhatsApp delivery
+
+For business workspaces, configure `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` (from Meta's WhatsApp Business Cloud API) in the server environment, plus `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_APP_SECRET` to verify delivery status webhooks at `/api/whatsapp/webhook`. Demo workspaces suppress WhatsApp messages.
+
+At checkout, select a customer with a valid international (E.164) or UK mobile phone number and tick **WhatsApp receipt**. Cash sales queue the receipt on confirmation, and Stripe sales queue it when the signed paid webhook settles the order. Owners can configure a low-stock alert phone number under **Settings → WhatsApp delivery** and review queued, accepted, delivered and failed counts. Removing a customer deletes any queued WhatsApp receipts for that profile. Transient errors retry with backoff for up to 23 hours, and completed or failed jobs discard the message payload.
+
 ## Stripe test integration
 
 For local testing, save sandbox settings in `.env.local` in the repository root. Both `npm start` and `npm run dev` load this Git-ignored file on startup. Restart the local server after changing it.
@@ -118,4 +124,4 @@ On 23 November 2026, a £1.00 GBP card sale through hosted Stripe Checkout was v
 
 Catalog and variants, barcode lookup, store inventory, adjustments, low-stock alerts, POS discounts and configurable VAT, cash and test-card checkout, printed receipts, orders and full returns, store-specific dashboard periods, reports and CSV exports, customer history, suppliers and purchase-order receiving, role-based staff invitations, subscription limits and workspace settings.
 
-WhatsApp delivery, offline queue, AI forecasts, custom domains, and production monitoring are later milestones.
+Offline queue, AI forecasts, custom domains, and production monitoring are later milestones.

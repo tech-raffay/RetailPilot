@@ -28,6 +28,7 @@ RetailPilot is a retail management web app for independent shops. The demo works
 - Optional online click and collect storefront using shared inventory. Guest checkout and store pickup/collection are supported.
 - Stripe test Checkout for connected merchant accounts, signature-verified webhooks, pending stock reservations, expiry handling, refunds, deduplication and plan subscription billing configuration.
 - Resend transactional receipts, low stock alerts, invitations and an email delivery queue.
+- Meta WhatsApp Business Cloud API delivery (`src/whatsapp.js`, `drizzle/0003_whatsapp_outbox.sql`): durable `whatsapp_outbox` queue for POS sale receipts (cash & settled Stripe) and owner low-stock alerts, E.164 / UK mobile normalization, backoff retries, GDPR customer-removal cleanup, signed Meta webhook status tracking (`GET/POST /api/whatsapp/webhook`), and Owner **Settings → WhatsApp delivery** status & alert phone configuration.
 - Platform operator business directory at `/platform.html`. Access requires exact trusted principal IDs in the server side `RETAILPILOT_PLATFORM_ADMINS` allowlist. Directory shows business identity, plan/billing, aggregate usage counts and access state. Demo workspaces are excluded. The allowlist defaults empty.
 - Platform operator workspace suspension and reactivation (`POST /api/platform/businesses/:id/suspend` with a required `reason`, and `/reactivate`). Same-origin and allowlist checks apply. Stored as `suspension {at, by, reason}` in the workspace document and audited. While suspended: workspace API, switching, invitation acceptance and storefront are blocked with error code `workspace_suspended`; logout and identity still work; records, billing state and Stripe webhooks are untouched. Demo workspaces cannot be suspended. Suspension does not cancel Stripe subscriptions.
 - Local development auth and isolated demo sessions.
@@ -36,8 +37,10 @@ The product requirements document remains the broader scope reference. Check it 
 
 ## Current release / verification facts
 
-- Workspace suspension/reactivation was added on 6 December 2026 on top of `5c216b6`. Check `git log` for the commit hash and whether it was pushed.
-- Latest run: backend tests 25 passing (new suspension test included), Playwright 16 passing, Cloudflare Worker build succeeded.
+- WhatsApp Business Cloud API delivery was added on 6 December 2026 on top of `1d8faa9`. Check `git log` for the commit hash and push status (GitHub push failed earlier due to local `SEC_E_UNTRUSTED_ROOT` proxy certificate error).
+- Latest run: backend tests 27 passing (including 2 new WhatsApp delivery/webhook/GDPR tests), Playwright 16 passing, Cloudflare Worker build succeeded.
+- WhatsApp UI was smoke tested with Playwright against an isolated temporary database on port 4177: Settings → WhatsApp delivery status modal, saving alert phone, POS checkout WhatsApp receipt checkbox, and queued receipt count update.
+- Workspace suspension/reactivation was added on 6 December 2026 in `1d8faa9`.
 - Suspension UI was smoke tested with Playwright against an isolated temporary database on port 4176: operator suspend dialog with required reason, directory status at desktop and mobile width, merchant blocked with a support message, reactivation and merchant access restored.
 - In this Windows shell, `http_proxy` is set; Playwright's local web server check needs `NO_PROXY=127.0.0.1,localhost` or it reports port 4174 as already used.
 - Before that, the last commit was `5c216b6` (platform business directory).
@@ -52,7 +55,7 @@ The product requirements document remains the broader scope reference. Check it 
 ### Product / platform
 
 1. Done: platform operator workspace suspension and reactivation. Possible follow ups: optionally revoke active sessions on suspend, notify the owner by email, add an operator filter for suspended businesses, and decide whether suspension should pause Stripe billing.
-2. Continue the remaining PRD milestones after reviewing the actual PRD. README lists WhatsApp delivery, offline POS queue, AI forecasts, custom domains and production monitoring as later work.
+2. Continue the remaining PRD milestones after reviewing the actual PRD. README lists offline POS queue, AI forecasts, custom domains and production monitoring as later work.
 3. Deploy the latest source to the hosted private pilot and smoke test the deployed directory, only if deployment credentials and the intended environment are available.
 4. Consider the production-readiness gap. Live payments and terminals, provider onboarding, monitoring, operational recovery and production support are not established by sandbox/local testing.
 
@@ -87,6 +90,6 @@ The product requirements document remains the broader scope reference. Check it 
 
 1. Read this file, `README.md`, package scripts, the PRD and the current git status.
 2. Confirm the local branch and latest commit before editing.
-3. Pick the next narrow deliverable from the remaining PRD milestones (WhatsApp delivery, offline POS queue, AI forecasts, custom domains, production monitoring).
+3. Pick the next narrow deliverable from the remaining PRD milestones (offline POS queue, AI forecasts, custom domains, production monitoring).
 4. Inspect the existing authorization, tenant data model and test conventions before changing the API.
 5. Add focused coverage for the user requested behavior, run relevant project checks, update this handoff with verified results, commit and push if that matches the user's continuing instruction.

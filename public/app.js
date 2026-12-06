@@ -33,6 +33,14 @@ async function act(action,id=''){
    const rows=counts.map(r=>'<div class="item-line"><span>'+esc(kinds[r.kind])+' · '+esc(statuses[r.status])+'</span><b>'+r.count+'</b></div>').join('');
    return modal('Email delivery','<p>'+(configured?'Resend configured.':'Set RESEND_API_KEY and RETAILPILOT_FROM_EMAIL on the server to enable email.')+'</p>'+(rows||'<p>No email activity yet.</p>'));
  }
+ if(action==='whatsappStatus'){
+   const {configured,webhookConfigured,alertPhone,counts}=await api('whatsapp/status');
+   const kinds={receipt:'Sale receipts',stock:'Low-stock alerts'};
+   const statuses={queued:'Queued',accepted:'Accepted by Meta',delivered:'Delivered',failed:'Failed'};
+   const rows=counts.map(r=>'<div class="item-line"><span>'+esc(kinds[r.kind]||r.kind)+' · '+esc(statuses[r.status]||r.status)+'</span><b>'+r.count+'</b></div>').join('');
+   const statusText=configured?'WhatsApp Business Cloud API configured.'+(webhookConfigured?' Delivery webhooks verified.':' Set WHATSAPP_APP_SECRET to verify delivery webhooks.'):'Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID on the server to enable WhatsApp delivery.';
+   return modal('WhatsApp delivery','<p>'+esc(statusText)+'</p>'+(rows||'<p>No WhatsApp activity yet.</p>')+form('whatsapp/settings',field('Owner low-stock alert phone (E.164 or UK mobile)','alertPhone','tel',alertPhone,'placeholder="+44 7700 900123"'),'Save alert phone'));
+ }
  if(action==='catalogImportForm')return catalogImportForm();
  if(action==='localSignOut'){
    const response=await fetch('/local/logout',{method:'POST'});
@@ -97,7 +105,7 @@ document.querySelector('#modal').addEventListener('click',e=>{if(e.target===e.cu
 document.addEventListener('submit',async e=>{const f=e.target.closest('form[data-form]');if(!f)return;e.preventDefault();if(busy)return;busy=true;const button=f.querySelector('[type=submit]');button.disabled=true;const b=Object.fromEntries(new FormData(f)),action=f.dataset.form;try{
  if(action==='loyalty/settings'||action==='storefront/settings')b.enabled=b.enabled==='on';
  if(action==='discount'){ctx.redeemReward=false;ctx.discount=Number(b.discount);ctx.cartKey=crypto.randomUUID();close();bodyOnly();return}
- if(action==='checkout'){const method=b.method==='Decline'?'Demo card':b.method;const r=await api('checkout',{method,decline:b.method==='Decline',emailReceipt:b.emailReceipt==='on',received:Math.round((Number(b.received)||0)*100),items:cartLines().map(l=>({id:l.p.id,qty:l.qty})),discount:ctx.discount,redeemReward:ctx.redeemReward,customer:ctx.customer,store:localStore(),key:ctx.cartKey});if(r.url){location.assign(r.url);return}resetCart();await refresh(r.status==='Pending'?'Stripe is processing the payment.':'Sale completed. Inventory updated.');orderDetail(r.id);return}
+ if(action==='checkout'){const method=b.method==='Decline'?'Demo card':b.method;const r=await api('checkout',{method,decline:b.method==='Decline',emailReceipt:b.emailReceipt==='on',whatsappReceipt:b.whatsappReceipt==='on',received:Math.round((Number(b.received)||0)*100),items:cartLines().map(l=>({id:l.p.id,qty:l.qty})),discount:ctx.discount,redeemReward:ctx.redeemReward,customer:ctx.customer,store:localStore(),key:ctx.cartKey});if(r.url){location.assign(r.url);return}resetCart();await refresh(r.status==='Pending'?'Stripe is processing the payment.':'Sale completed. Inventory updated.');orderDetail(r.id);return}
  if(action==='catalogPreview'){await previewCatalogFile(f);return}
  if(action==='catalogCommit'){
    const result=await api('products/import',f.importPayload);

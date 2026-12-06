@@ -1,4 +1,5 @@
 import {uid,plans} from './catalog.js';
+import {normalizeWhatsAppPhone} from './whatsapp.js';
 export function fail(message,status=400){throw Object.assign(new Error(message),{status})}
 export function str(value,max=120){return String(value??'').trim().slice(0,max)}
 export function num(value,min,max){const n=Number(value);if(!Number.isSafeInteger(n)||n<min||n>max) fail('Enter a valid number within the allowed range.');return n}
@@ -54,6 +55,11 @@ export function checkout(s,b,member){
     const customer=s.customers.find(c=>c.id===o.customer);
     if(!customer||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email))fail('Select a customer with a valid email to request a receipt.');
     o.emailReceipt=true;
+  }
+  if(b.whatsappReceipt===true&&!s.demo){
+    const customer=s.customers.find(c=>c.id===o.customer);
+    if(!customer||!normalizeWhatsAppPhone(customer.phone))fail('Select a customer with a valid phone number to request a WhatsApp receipt.');
+    o.whatsappReceipt=true;
   }
   for(const i of items)movement(s,productFor(s,i.id),o.store,-i.qty,'Sale',member.name,o.id);
   s.orders.push(o);return o;
@@ -152,6 +158,14 @@ export function change(s,action,b,m){
     if(typeof b.enabled!=='boolean')fail('Choose a loyalty program status.');
     s.loyaltyEnabled=b.enabled;
     out={enabled:b.enabled};
+  }else if(action==='whatsapp/settings'){
+    permit(m.role,['Owner']);
+    if(s.demo)fail('Create a business workspace before configuring WhatsApp alerts.');
+    const raw=str(b.alertPhone,40);
+    const alertPhone=raw?normalizeWhatsAppPhone(raw):'';
+    if(raw&&!alertPhone)fail('Enter a valid international or UK mobile phone number.');
+    s.whatsapp={alertPhone};
+    out=s.whatsapp;
   }else if(action==='settings'){
     permit(m.role,['Owner']);s.name=required(b.name,'a business name');s.vat=num(b.vat,0,100);s.inclusive=!!b.inclusive;out={ok:true};
   }else if(action==='plan'){

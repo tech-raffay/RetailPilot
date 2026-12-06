@@ -3,21 +3,30 @@ import {change,fail,permit,required,str,refund,loyaltyReward,loyaltyBalances} fr
 import {stripeReady,stripe,verifyEvent} from './payments.js';
 import {planCatalogImport,commitCatalogImport} from './catalog-import.js';
 import {mailReady,receiptMessage,stockMessage,queueStatement,deliverEmail} from './email.js';
+import {whatsappReady,whatsappReceiptMessage,whatsappStockMessage,whatsappQueueStatement,verifyWhatsAppSignature,processWhatsAppWebhook} from './whatsapp.js';
 const json=(v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store',...headers}});
 const hash=async token=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),x=>x.toString(16).padStart(2,'0')).join('');
 const query=(db,sql,...args)=>db.prepare(sql).bind(...args);
 async function doc(db,id){return await query(db,'SELECT * FROM organizations WHERE id=?',id).first()||fail('Workspace not found.',404)}
 async function write(db,id,fn,env,removedCustomer){
   for(let i=0;i<7;i++){
-    const row=await doc(db,id),s=JSON.parse(row.document),jobs=[];
-    const moves=s.movements.length,orders=s.orders.length,v=fn(s,jobs);
+    const row=await doc(db,id),s=JSON.parse(row.document),jobs=[],waJobs=[];
+    const moves=s.movements.length,orders=s.orders.length,v=fn(s,jobs,waJobs);
     const statements=[];
     if(!s.demo&&mailReady(env)){
       if(s.orders.length>orders)jobs.push(receiptMessage(s,s.orders.at(-1)));
       if(s.movements.length>moves)jobs.push(await stockMessage(db,id,s,s.movements.slice(moves)));
       for(const job of jobs.filter(Boolean))statements.push(queueStatement(env,id,job,row.revision));
     }
-    if(removedCustomer)statements.push(query(db,"DELETE FROM email_outbox WHERE org_id=? AND customer_id=? AND EXISTS (SELECT 1 FROM organizations WHERE id=? AND revision=?)",id,removedCustomer,id,row.revision));
+    if(!s.demo&&whatsappReady(env)){
+      if(s.orders.length>orders)waJobs.push(whatsappReceiptMessage(s,s.orders.at(-1)));
+      if(s.movements.length>moves)waJobs.push(whatsappStockMessage(s,s.movements.slice(moves)));
+      for(const job of waJobs.filter(Boolean))statements.push(whatsappQueueStatement(env,id,job,row.revision));
+    }
+    if(removedCustomer){
+      statements.push(query(db,"DELETE FROM email_outbox WHERE org_id=? AND customer_id=? AND EXISTS (SELECT 1 FROM organizations WHERE id=? AND revision=?)",id,removedCustomer,id,row.revision));
+      statements.push(query(db,"DELETE FROM whatsapp_outbox WHERE org_id=? AND customer_id=? AND EXISTS (SELECT 1 FROM organizations WHERE id=? AND revision=?)",id,removedCustomer,id,row.revision));
+    }
     const update=query(db,'UPDATE organizations SET document=?,revision=revision+1 WHERE id=? AND revision=?',JSON.stringify(s),id,row.revision);
     const r=statements.length?(await db.batch([...statements,update])).at(-1):await update.run();
     if(r.meta.changes)return v;
@@ -189,7 +198,7 @@ async function webhook(req,env){
   if(event.livemode)fail('Only test events are accepted.');
   const o=event.data.object,meta=o.metadata||{},id=meta.org;
   if(!id)return json({received:true});
-  await write(env.DB,id,(s,jobs)=>{
+  await write(env.DB,id,(s,jobs,waJobs)=>{
     if(s.events.includes(event.id))return;
     if(meta.flow==='retail'){
       const order=s.orders.find(x=>x.id===meta.order)||fail('Unknown order.');
@@ -198,7 +207,7 @@ async function webhook(req,env){
       const completed=event.type==='checkout.session.completed';
       const matchesTotal=o.amount_total===order.total&&o.currency==='gbp';
       if(completed&&o.payment_status==='unpaid'&&matchesTotal&&order.status==='Pending')order.paymentProcessing=true;
-      if((completed||event.type==='checkout.session.async_payment_succeeded')&&o.payment_status==='paid'&&matchesTotal&&order.status==='Pending'){order.status='Paid';order.intent=o.payment_intent;jobs.push(receiptMessage(s,order))}
+      if((completed||event.type==='checkout.session.async_payment_succeeded')&&o.payment_status==='paid'&&matchesTotal&&order.status==='Pending'){order.status='Paid';order.intent=o.payment_intent;jobs.push(receiptMessage(s,order));waJobs.push(whatsappReceiptMessage(s,order))}
       if(event.type==='checkout.session.async_payment_failed')cancelReservation(s,order,'Payment failed');
       if(event.type==='checkout.session.expired')cancelReservation(s,order,'Expired checkout');
     }else if(meta.flow==='billing'&&!event.account){
@@ -208,6 +217,23 @@ async function webhook(req,env){
     s.events.push(event.id);
   },env);return json({received:true});
 }
+async function whatsappWebhook(req,env,url){
+  if(req.method==='GET'){
+    const mode=url.searchParams.get('hub.mode'),token=url.searchParams.get('hub.verify_token')||'',challenge=url.searchParams.get('hub.challenge')||'';
+    const expected=env.WHATSAPP_VERIFY_TOKEN||'';
+    if(mode!=='subscribe'||!expected||token.length!==expected.length)fail('Webhook verification failed.',403);
+    let diff=0;for(let i=0;i<expected.length;i++)diff|=expected.charCodeAt(i)^token.charCodeAt(i);
+    if(diff!==0)fail('Webhook verification failed.',403);
+    return new Response(challenge,{status:200,headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'}});
+  }
+  if(req.method!=='POST')fail('Method not allowed.',405);
+  if(!env.WHATSAPP_APP_SECRET)fail('WhatsApp webhook is not configured.',503);
+  const raw=await req.text();
+  if(!await verifyWhatsAppSignature(raw,req.headers.get('X-Hub-Signature-256'),env.WHATSAPP_APP_SECRET))fail('Invalid webhook signature.',401);
+  let payload;try{payload=JSON.parse(raw)}catch{fail('Invalid webhook payload.')}
+  await processWhatsAppWebhook(env,payload);
+  return json({received:true});
+}
 export async function api(req,env){
  try{
   const u=new URL(req.url),path=u.pathname.slice('/api/'.length),db=env.DB;
@@ -216,6 +242,7 @@ export async function api(req,env){
   const platformRoute=path.match(/^platform\/businesses\/([A-Za-z0-9-]{1,64})\/(suspend|reactivate)$/);
   if(platformRoute)return await suspensionAction(req,env,u,platformRoute[1],platformRoute[2]);
   if(path==='stripe/webhook'&&req.method==='POST')return await webhook(req,env);
+  if(path==='whatsapp/webhook')return await whatsappWebhook(req,env,u);
   if(req.method==='POST'&&req.headers.get('Origin')&&req.headers.get('Origin')!==u.origin)fail('Invalid request origin.',403);
   const b=req.method==='POST'?await req.json():{};
   const shopRoute=path.match(/^shop\/([a-f0-9-]{36})(?:\/(checkout|status))?$/);
@@ -248,6 +275,12 @@ export async function api(req,env){
     permit(m.role,['Owner']);
     const counts=(await query(db,'SELECT kind,status,count(*) AS count FROM email_outbox WHERE org_id=? GROUP BY kind,status',id).all()).results;
     return json({configured:mailReady(env),counts});
+  }
+  if(path==='whatsapp/status'&&req.method==='GET'){
+    permit(m.role,['Owner']);
+    const workspace=JSON.parse((await doc(db,id)).document);
+    const counts=(await query(db,'SELECT kind,status,count(*) AS count FROM whatsapp_outbox WHERE org_id=? GROUP BY kind,status',id).all()).results;
+    return json({configured:whatsappReady(env),webhookConfigured:Boolean(env.WHATSAPP_APP_SECRET),alertPhone:workspace.whatsapp?.alertPhone||'',counts});
   }
   if(path==='customer/export'&&req.method==='GET'){
     permit(m.role,['Owner']);
@@ -285,12 +318,13 @@ export async function api(req,env){
     }
     if(m.role==='Cashier'){s.orders=s.orders.filter(o=>Date.now()-o.date<86400000*30);s.products=s.products.map(({cost,...p})=>p);s.orders.forEach(o=>o.items.forEach(i=>{delete i.cost}));s.movements=[];s.suppliers=[];s.purchaseOrders=[];delete s.stripeCustomer;delete s.subscription;delete s.plan;delete s.billing}
     delete s.events;delete s.audit;delete s.catalogImports;
-    return json({workspace:s,platformAdmin:isPlatformAdmin(principal(req),env),member:{name:m.name,email:m.email,role:m.role},members:m.role==='Owner'?await members(db,id):[],cardEnabled:!!(stripeReady(env)&&s.stripeAccount),localAuth:env.LOCAL_AUTH===true,emailEnabled:mailReady(env)&&!s.demo,billingEnabled:stripeReady(env),signedIn:!!principal(req)});
+    return json({workspace:s,platformAdmin:isPlatformAdmin(principal(req),env),member:{name:m.name,email:m.email,role:m.role},members:m.role==='Owner'?await members(db,id):[],cardEnabled:!!(stripeReady(env)&&s.stripeAccount),localAuth:env.LOCAL_AUTH===true,emailEnabled:mailReady(env)&&!s.demo,whatsappEnabled:whatsappReady(env)&&!s.demo,billingEnabled:stripeReady(env),signedIn:!!principal(req)});
   }
   if(req.method!=='POST')fail('Route not found.',404);
   if(path==='logout'){const t=(req.headers.get('Cookie')||'').match(/rp_session=([a-f0-9-]+)/)?.[1];if(t)await query(db,'DELETE FROM sessions WHERE token=?',await hash(t)).run();return json({ok:true},200,{'Set-Cookie':'rp_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'})}
   const current=JSON.parse((await doc(db,id)).document);
   if(path==='checkout'&&b.emailReceipt===true&&!mailReady(env)&&!current.orders.some(o=>o.key===b.key))fail('Email receipts are unavailable. Clear the receipt option to continue.',503);
+  if(path==='checkout'&&b.whatsappReceipt===true&&!whatsappReady(env)&&!current.orders.some(o=>o.key===b.key))fail('WhatsApp receipts are unavailable. Clear the receipt option to continue.',503);
   if(readOnlyBusiness(current)&&!['stripe/billing','stripe/portal'].includes(path))fail('Your workspace is read-only. Update billing to continue.',403);
   if(path==='products/import/preview'||path==='products/import'){
     permit(m.role,['Owner','Manager']);

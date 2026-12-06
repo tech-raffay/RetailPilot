@@ -9,6 +9,7 @@ import {api} from '../src/api.js';
 import {openDatabase} from './local-db.mjs';
 import {verifyEvent} from '../src/payments.js';
 import {flushEmail} from '../src/email.js';
+import {flushWhatsApp,normalizeWhatsAppPhone} from '../src/whatsapp.js';
 const DB=openDatabase();
 async function call(path,body,cookie='',person='',email='',env={}){
  const res=await api(new Request('https://retail.test/api/'+path,{method:body===undefined?'GET':'POST',headers:{Cookie:cookie,'Content-Type':'application/json',...(person?{'oai-authenticated-user-id':person,'oai-authenticated-user-email':email||person+'@example.com'}:{})},body:body===undefined?undefined:JSON.stringify(body)}),{DB,...env});
@@ -584,4 +585,108 @@ test('role changes and removal take effect for an active staff session',async()=
 test('supplier and staff operations cannot cross workspaces',async()=>{const a=await demo(),b=await demo(),p=(await call('purchase',{supplier:'v0',product:'JKT-001',qty:1,store:'london'},a)).body;
  assert.equal((await call('receive',{id:p.id},b)).status,404);
  const who=(await call('state',undefined,a)).body.members.find(m=>m.role==='Manager');assert.equal((await call('member',{principal:who.principal,remove:true},b)).status,404);
+});
+test('WhatsApp delivery normalizes phones, retries failures, verifies webhooks and tracks delivery',async t=>{
+ assert.equal(normalizeWhatsAppPhone('+44 7700 900123'),'447700900123');
+ assert.equal(normalizeWhatsAppPhone('07700 900123'),'447700900123');
+ assert.equal(normalizeWhatsAppPhone('0044-7700-900123'),'447700900123');
+ assert.equal(normalizeWhatsAppPhone('not-a-phone'),'');
+ assert.equal(normalizeWhatsAppPhone('123'),'');
+
+ const db=openDatabase(); t.after(()=>db.raw.close());
+ const sent=[]; let responseStatus=503,msgSeq=0;
+ const appSecret='wa_test_secret',verifyToken='wa_verify_123';
+ const env={DB:db,WHATSAPP_ACCESS_TOKEN:'wa-token',WHATSAPP_PHONE_NUMBER_ID:'100200300',WHATSAPP_APP_SECRET:appSecret,WHATSAPP_VERIFY_TOKEN:verifyToken,
+   WHATSAPP_FETCH:async(url,init)=>{
+     sent.push({url,auth:init.headers.Authorization,payload:JSON.parse(init.body)});
+     if(responseStatus===200)return new Response(JSON.stringify({messages:[{id:'wamid.test.'+(++msgSeq)}]}),{status:200,headers:{'Content-Type':'application/json'}});
+     return new Response(JSON.stringify({error:{message:'fail'}}),{status:responseStatus});
+   }};
+ const owner=(await call('onboard',{name:'WhatsApp Shop',store:'London',owner:'Wa Owner'},'','wa-owner','',env)).cookie;
+ const as=(path,body,overrideEnv=env)=>call(path,body,owner,'wa-owner','',overrideEnv);
+ const org=(await as('identity')).body.workspaces[0].org_id;
+ const inv=await as('invite',{email:'cashier@example.com',role:'Cashier'});
+ const cashier=(await call('join',{token:new URL(inv.body.link).searchParams.get('invite'),name:'Cashier'},'','wa-cashier','cashier@example.com',env)).cookie;
+
+ assert.equal((await call('whatsapp/status',undefined,cashier,'wa-cashier','',env)).status,403);
+ assert.equal((await call('whatsapp/settings',{alertPhone:'+447700900111'},cashier,'wa-cashier','',env)).status,403);
+ assert.equal((await as('whatsapp/settings',{alertPhone:'bad'})).status,400);
+ const cfg=await as('whatsapp/settings',{alertPhone:'07700 900111'});
+ assert.equal(cfg.status,200); assert.equal(cfg.body.alertPhone,'447700900111');
+
+ const product=(await as('product',{sku:'WA-1',name:'Cotton Scarf',category:'Accessories',price:2500,cost:800,threshold:3,quantity:5,store:'london'})).body;
+ const noPhone=(await as('customer',{name:'No Phone',email:'np@example.com',phone:''})).body;
+ const buyer=(await as('customer',{name:'Sam Buyer',email:'sam@example.com',phone:'+44 7700 900222'})).body;
+
+ assert.equal((await as('checkout',{key:'wa-no-cfg',method:'Cash',store:'london',items:[{id:product.id,qty:1}],received:2500,customer:buyer.id,whatsappReceipt:true},{DB:db})).status,503);
+ assert.equal((await as('checkout',{key:'wa-no-phone',method:'Cash',store:'london',items:[{id:product.id,qty:1}],received:2500,customer:noPhone.id,whatsappReceipt:true})).status,400);
+
+ const sale=await as('checkout',{key:'wa-sale-1',method:'Cash',store:'london',items:[{id:product.id,qty:2}],received:5000,customer:buyer.id,whatsappReceipt:true});
+ assert.equal(sale.status,200);
+ assert.equal((await as('checkout',{key:'wa-sale-1',method:'Cash',store:'london',items:[{id:product.id,qty:2}],received:5000,customer:buyer.id,whatsappReceipt:true})).status,200);
+ // Stock dropped 5 -> 3 (crossed threshold 3): queues 1 receipt + 1 stock alert.
+ // Another sale 3 -> 2 stays below threshold: no second stock alert.
+ assert.equal((await as('checkout',{key:'wa-sale-2',method:'Cash',store:'london',items:[{id:product.id,qty:1}],received:2500})).status,200);
+ const queued=db.raw.prepare('SELECT id,kind,status FROM whatsapp_outbox WHERE org_id=? ORDER BY kind').all(org);
+ assert.deepEqual(queued.map(r=>[r.kind,r.status]),[['receipt','queued'],['stock','queued']]);
+
+ await flushWhatsApp(env);
+ assert.equal(sent.length,2);
+ assert.equal(sent[0].url,'https://graph.facebook.com/v21.0/100200300/messages');
+ assert.equal(sent[0].auth,'Bearer wa-token');
+ assert.equal(db.raw.prepare("SELECT count(*) AS c FROM whatsapp_outbox WHERE org_id=? AND status='queued'").get(org).c,2);
+
+ // Simulate backoff elapsed and Meta accepting messages.
+ db.raw.prepare('UPDATE whatsapp_outbox SET next_attempt=0 WHERE org_id=?').run(org);
+ responseStatus=200;
+ await flushWhatsApp(env);
+ const accepted=db.raw.prepare('SELECT id,kind,status,provider_id,payload FROM whatsapp_outbox WHERE org_id=? ORDER BY kind').all(org);
+ assert.deepEqual(accepted.map(r=>[r.kind,r.status,r.payload]),[['receipt','accepted',null],['stock','accepted',null]]);
+ assert.ok(accepted[0].provider_id.startsWith('wamid.test.'));
+
+ // Webhook GET verification.
+ const badVerify=await api(new Request('https://retail.test/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=abc'),env);
+ assert.equal(badVerify.status,403);
+ const goodVerify=await api(new Request('https://retail.test/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token='+verifyToken+'&hub.challenge=challenge-42'),env);
+ assert.equal(goodVerify.status,200); assert.equal(await goodVerify.text(),'challenge-42');
+
+ // Webhook POST signature checks & status updates.
+ const whBody=JSON.stringify({entry:[{changes:[{value:{statuses:[{id:accepted[0].provider_id,status:'delivered'},{id:accepted[1].provider_id,status:'failed'}]}}]}]});
+ const badSig=await api(new Request('https://retail.test/api/whatsapp/webhook',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Signature-256':'sha256='+'0'.repeat(64)},body:whBody}),env);
+ assert.equal(badSig.status,401);
+ const noSecret=await api(new Request('https://retail.test/api/whatsapp/webhook',{method:'POST',headers:{'Content-Type':'application/json'},body:whBody}),{...env,WHATSAPP_APP_SECRET:''});
+ assert.equal(noSecret.status,503);
+ const sig='sha256='+createHmac('sha256',appSecret).update(whBody).digest('hex');
+ const goodHook=await api(new Request('https://retail.test/api/whatsapp/webhook',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Signature-256':sig},body:whBody}),env);
+ assert.equal(goodHook.status,200);
+
+ const status=(await as('whatsapp/status')).body;
+ assert.equal(status.configured,true); assert.equal(status.webhookConfigured,true); assert.equal(status.alertPhone,'447700900111');
+ assert.deepEqual(status.counts.sort((a,b)=>a.kind.localeCompare(b.kind)),[{kind:'receipt',status:'delivered',count:1},{kind:'stock',status:'failed',count:1}]);
+});
+test('Stripe WhatsApp receipt waits for signed paid event and is deleted when customer is removed',async t=>{
+ const db=openDatabase(); t.after(()=>db.raw.close());
+ const env={DB:db,WHATSAPP_ACCESS_TOKEN:'wa-token',WHATSAPP_PHONE_NUMBER_ID:'100200300',STRIPE_TEST_KEY:'sk_test_mock',STRIPE_WEBHOOK_SECRET:'whsec_wa_mock',STRIPE_ACCOUNTS:''};
+ const owner=(await call('onboard',{name:'Stripe WA',store:'London',owner:'Owner'},'','stripe-wa','',env)).cookie;
+ const org=(await call('identity',undefined,owner,'stripe-wa','',env)).body.workspaces[0].org_id;
+ env.STRIPE_ACCOUNTS=org+'=acct_wa';
+ const origFetch=globalThis.fetch; t.after(()=>{globalThis.fetch=origFetch});
+ globalThis.fetch=async()=>new Response(JSON.stringify({id:'cs_wa_1',url:'https://checkout.stripe.test/wa'}),{status:200,headers:{'Content-Type':'application/json'}});
+ assert.equal((await call('stripe/account',{account:'acct_wa'},owner,'stripe-wa','',env)).status,200);
+ const product=(await call('product',{sku:'SWA-1',name:'Wool Hat',category:'Hats',price:2000,cost:500,threshold:0,quantity:5,store:'london'},owner,'stripe-wa','',env)).body;
+ const customer=(await call('customer',{name:'Pat WA',email:'',phone:'+44 7700 900333'},owner,'stripe-wa','',env)).body;
+
+ const pending=await call('checkout',{key:'swa-1',method:'Stripe',store:'london',items:[{id:product.id,qty:1}],customer:customer.id,whatsappReceipt:true},owner,'stripe-wa','',env);
+ assert.equal(pending.status,200); assert.equal(pending.body.status,'Pending');
+ assert.equal(db.raw.prepare('SELECT count(*) AS c FROM whatsapp_outbox WHERE org_id=?').get(org).c,0);
+
+ const ts=Math.floor(Date.now()/1000);
+ const raw=JSON.stringify({id:'evt_wa_paid',type:'checkout.session.completed',livemode:false,account:'acct_wa',data:{object:{amount_total:2000,currency:'gbp',payment_status:'paid',payment_intent:'pi_wa_1',metadata:{org,order:pending.body.id,flow:'retail'}}}});
+ const sig='t='+ts+',v1='+createHmac('sha256',env.STRIPE_WEBHOOK_SECRET).update(ts+'.'+raw).digest('hex');
+ const hook=await api(new Request('https://retail.test/api/stripe/webhook',{method:'POST',headers:{'Stripe-Signature':sig},body:raw}),env);
+ assert.equal(hook.status,200);
+ assert.equal(db.raw.prepare("SELECT count(*) AS c FROM whatsapp_outbox WHERE org_id=? AND kind='receipt' AND status='queued'").get(org).c,1);
+
+ assert.equal((await call('customer/remove',{id:customer.id},owner,'stripe-wa','',env)).status,200);
+ assert.equal(db.raw.prepare('SELECT count(*) AS c FROM whatsapp_outbox WHERE org_id=?').get(org).c,0);
 });
