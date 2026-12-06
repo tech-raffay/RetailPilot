@@ -34,7 +34,7 @@ test('platform directory requires an approved identity and only exposes business
  assert.equal((await directory('','ops-one',{})).status,405);
  assert.equal((await directory('?page=0')).status,400);
  const {workspace}= (await merchant('state')).body;
- const expected={id,name:'100% Cotton',plan:workspace.plan,billing:workspace.billing,stores:1,staff:1,variants:1,orders:1};
+ const expected={id,name:'100% Cotton',plan:workspace.plan,billing:workspace.billing,stores:1,staff:1,variants:1,orders:1,suspendedAt:null,suspensionReason:null,suspended:false};
  assert.deepEqual((await directory()).body,{businesses:[expected],page:1,hasMore:false});
  assert.deepEqual((await directory('?q='+id)).body.businesses,[expected]);
  const insert=db.raw.prepare('INSERT INTO organizations(id,document) VALUES(?,?)');
@@ -45,6 +45,72 @@ test('platform directory requires an approved identity and only exposes business
  assert.equal(first.businesses.length,25);assert.equal(first.hasMore,true);
  assert.equal(second.businesses.length,1);assert.equal(second.hasMore,false);
  assert.equal(new Set([...first.businesses,...second.businesses].map(b=>b.id)).size,26);
+});
+test('platform operators can suspend and reactivate a business while keeping its records',async t=>{
+ const db=openDatabase(); t.after(()=>db.raw.close());
+ const env={DB:db,RETAILPILOT_PLATFORM_ADMINS:'ops-one'};
+ const operator=async(org,action,body={},person='ops-one',origin='https://retail.test',cookie='')=>{
+  const res=await api(new Request('https://retail.test/api/platform/businesses/'+org+'/'+action,{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,...(origin?{Origin:origin}:{}),...(person?{'oai-authenticated-user-id':person,'oai-authenticated-user-email':person+'@example.com'}:{})},body:JSON.stringify(body)}),env);
+  return {status:res.status,body:await res.json()};
+ };
+ const owner=(await call('onboard',{name:'Paused Goods',owner:'Pat Owner',store:'Leeds'},'','pat','',env)).cookie;
+ const second=(await call('onboard',{name:'Open Goods',owner:'Pat Owner',store:'York'},'','pat','',env)).cookie;
+ const as=(path,body,cookie=owner)=>call(path,body,cookie,'pat','',env);
+ const workspaces=(await as('identity')).body.workspaces;
+ const id=workspaces.find(w=>w.name==='Paused Goods').org_id,otherId=workspaces.find(w=>w.name==='Open Goods').org_id;
+ const product=await as('product',{sku:'PAUSE',name:'Paused product',category:'Test',price:500,cost:100,threshold:0,quantity:4,store:'london'});
+ assert.equal(product.status,200);
+ assert.equal((await as('checkout',{key:'pause-order',method:'Cash',store:'london',items:[{id:product.body.id,qty:1}],received:500})).status,200);
+ assert.equal((await as('storefront/settings',{enabled:true,store:'london'})).status,200);
+ assert.equal((await call('shop/'+id,undefined,'','','',env)).status,200);
+ const invite=await as('invite',{email:'mia@example.com',role:'Manager'});
+ const inviteToken=new URL(invite.body.link).searchParams.get('invite');
+ await call('demo',{role:'Owner'},'','','',env);
+ const demoOrg=db.raw.prepare("SELECT id FROM organizations WHERE json_extract(document,'$.demo')=1").get().id;
+
+ assert.equal((await operator(id,'suspend',{reason:'Chargeback review'},'')).status,401);
+ assert.equal((await operator(id,'suspend',{reason:'Chargeback review'},'pat',undefined,owner)).status,403);
+ assert.equal((await operator(id,'suspend',{reason:'Chargeback review'},'ops-one','https://evil.test')).status,403);
+ assert.equal((await operator(id,'suspend',{reason:'Chargeback review'},'ops-one','')).status,403);
+ assert.equal((await operator(id,'suspend',{reason:'  '})).status,400);
+ assert.equal((await operator('missing-org','suspend',{reason:'x'})).status,404);
+ assert.equal((await operator(demoOrg,'suspend',{reason:'x'})).status,409);
+ assert.equal((await operator(id,'reactivate')).status,409);
+
+ const suspended=await operator(id,'suspend',{reason:'Chargeback review'});
+ assert.equal(suspended.status,200);
+ assert.equal(suspended.body.suspended,true);
+ assert.equal(suspended.body.suspensionReason,'Chargeback review');
+ assert.equal((await operator(id,'suspend',{reason:'Again'})).status,409);
+ const listed=(await call('platform/businesses?q='+id,undefined,'','ops-one','',env)).body.businesses[0];
+ assert.equal(listed.suspended,true);assert.equal(listed.suspensionReason,'Chargeback review');
+
+ const blocked=await as('state');
+ assert.equal(blocked.status,403);assert.equal(blocked.body.code,'workspace_suspended');
+ assert.equal((await as('product',{sku:'NOPE',name:'Blocked',category:'Test',price:1,cost:1,threshold:0,quantity:1,store:'london'})).status,403);
+ assert.equal((await as('customer/export?id=x')).status,403);
+ assert.equal((await call('shop/'+id,undefined,'','','',env)).status,404);
+ assert.equal((await as('switch',{org:id},second)).status,403);
+ assert.equal((await call('join',{token:inviteToken,name:'Mia'},'','mia','mia@example.com',env)).status,403);
+ const identity=(await as('identity')).body.workspaces;
+ assert.equal(identity.find(w=>w.org_id===id).suspended,true);
+ assert.equal(identity.find(w=>w.org_id===otherId).suspended,false);
+ assert.equal((await as('state',undefined,second)).status,200);
+ assert.equal((await as('logout',{})).status,200);
+
+ const reactivated=await operator(id,'reactivate');
+ assert.equal(reactivated.status,200);assert.equal(reactivated.body.suspended,false);
+ const login=await as('switch',{org:id},second);
+ assert.equal(login.status,200);
+ const restored=(await as('state',undefined,login.cookie)).body.workspace;
+ assert.equal(restored.name,'Paused Goods');
+ assert.equal(restored.orders.length,1);
+ assert.equal(restored.products.find(p=>p.sku==='PAUSE').stock.london,3);
+ assert.equal(restored.suspension,undefined);
+ assert.equal((await call('shop/'+id,undefined,'','','',env)).status,200);
+ const audit=JSON.parse(db.raw.prepare('SELECT document FROM organizations WHERE id=?').get(id).document).audit.filter(a=>a.action.startsWith('platform/'));
+ assert.deepEqual(audit.map(a=>[a.action,a.principal,a.reason]),[['platform/suspend','ops-one','Chargeback review'],['platform/reactivate','ops-one',undefined]]);
+ assert.equal((await call('join',{token:inviteToken,name:'Mia'},'','mia','mia@example.com',env)).status,200);
 });
 test('storefront limits public data and shares inventory with the register',async()=>{
  const owner=await demo();

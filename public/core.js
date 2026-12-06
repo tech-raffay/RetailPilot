@@ -33,7 +33,7 @@ export function table(cols,rows,blank='No records found'){return rows.length?`<d
 export function pager(total){const n=Math.ceil(total/20);return n>1?`<div class="pager">${total} results <span>${btn('Previous','prev','','quiet',ctx.pageNo===0?'disabled':'')} ${ctx.pageNo+1} / ${n} ${btn('Next','next','','quiet',ctx.pageNo>=n-1?'disabled':'')}</span></div>`:''}
 export const slice=rows=>rows.slice(ctx.pageNo*20,ctx.pageNo*20+20);
 export const searchInput=label=>`<label class="searchfield">${icon('search',17)}<input id="filterSearch" value="${esc(ctx.q)}" aria-label="${label}" placeholder="${label}"></label>`;
-export async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw Object.assign(new Error(v.error||'Request failed'),{status:r.status});return v}
+export async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw Object.assign(new Error(v.error||'Request failed'),{status:r.status,code:v.code});return v}
 export async function load(){
  const r=await api('state');
  Object.assign(ctx,{s:r.workspace,platformAdmin:r.platformAdmin,member:r.member,members:r.members,cardEnabled:r.cardEnabled,localAuth:r.localAuth,emailEnabled:r.emailEnabled,billingEnabled:r.billingEnabled,signedIn:r.signedIn});

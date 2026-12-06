@@ -29,9 +29,7 @@ export function isPlatformAdmin(id,env){
   return !!id&&!id.startsWith('demo:')&&(env.RETAILPILOT_PLATFORM_ADMINS||'').split(',').some(value=>value.trim()===id);
 }
 async function businessDirectory(req,env,url){
-  const id=principal(req);
-  if(!id)fail('Sign in to open platform administration.',401);
-  if(!isPlatformAdmin(id,env))fail('Platform administrator access is required.',403);
+  platformOperator(req,env);
   if(req.method!=='GET')fail('Method not allowed.',405);
   const page=Number(url.searchParams.get('page')??1);
   if(!Number.isSafeInteger(page)||page<1||page>1000000)fail('Invalid page number.');
@@ -41,13 +39,43 @@ async function businessDirectory(req,env,url){
     json_extract(document,'$.plan') AS plan, json_extract(document,'$.billing') AS billing,
     json_array_length(document,'$.stores') AS stores, json_array_length(document,'$.products') AS variants,
     json_array_length(document,'$.orders') AS orders,
-    (SELECT COUNT(*) FROM members m WHERE m.org_id=o.id) AS staff
+    (SELECT COUNT(*) FROM members m WHERE m.org_id=o.id) AS staff,
+    json_extract(document,'$.suspension.at') AS suspendedAt, json_extract(document,'$.suspension.reason') AS suspensionReason
     FROM organizations o WHERE json_extract(document,'$.demo') IS NOT 1 AND
     (instr(lower(json_extract(document,'$.name')),lower(?))>0 OR o.id=?)
     ORDER BY name COLLATE NOCASE,o.id LIMIT ? OFFSET ?`,term,term,pageSize+1,(page-1)*pageSize).all();
-  return json({businesses:result.results.slice(0,pageSize),page,hasMore:result.results.length>pageSize});
+  const businesses=result.results.slice(0,pageSize).map(b=>({...b,suspended:b.suspendedAt!=null}));
+  return json({businesses,page,hasMore:result.results.length>pageSize});
 }
 function mail(req){return req.headers.get('oai-authenticated-user-email')?.trim().toLowerCase()||''}
+function platformOperator(req,env){
+  const id=principal(req);
+  if(!id)fail('Sign in to open platform administration.',401);
+  if(!isPlatformAdmin(id,env))fail('Platform administrator access is required.',403);
+  return id;
+}
+const suspendedMessage='This workspace is suspended. Contact RetailPilot support to restore access.';
+const isSuspended=s=>!!s?.suspension;
+const suspendedFail=()=>{throw Object.assign(new Error(suspendedMessage),{status:403,code:'workspace_suspended'})};
+async function suspensionAction(req,env,url,org,action){
+  const operator=platformOperator(req,env);
+  if(req.method!=='POST')fail('Method not allowed.',405);
+  if(req.headers.get('Origin')!==url.origin)fail('Invalid request origin.',403);
+  let b;try{b=await req.json()}catch{fail('Invalid request body.')}
+  const reason=action==='suspend'?required(b?.reason,'a suspension reason'):'';
+  return json(await write(env.DB,org,s=>{
+    if(s.demo)fail('Demo workspaces cannot be suspended.',409);
+    if(action==='suspend'){
+      if(isSuspended(s))fail('This workspace is already suspended.',409);
+      s.suspension={at:Date.now(),by:operator,reason};
+    }else{
+      if(!isSuspended(s))fail('This workspace is not suspended.',409);
+      delete s.suspension;
+    }
+    (s.audit||=[]).push({action:'platform/'+action,ref:'',actor:'Platform operator',principal:operator,date:Date.now(),...(reason?{reason}:{})});
+    return {id:org,suspended:action==='suspend',suspendedAt:s.suspension?.at??null,suspensionReason:s.suspension?.reason??null};
+  }));
+}
 async function session(req,db){
   const t=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)rp_session=([a-f0-9-]+)/)?.[1];
   if(!t)return null;
@@ -102,7 +130,7 @@ function publicPickup(order){
 async function storefront(req,env,u,id,action,b){
   const db=env.DB;
   const shop=JSON.parse((await doc(db,id)).document);
-  const available=s=>s.storefront?.enabled&&!readOnlyBusiness(s)&&(!s.demo||s.storefront.expires>Date.now());
+  const available=s=>s.storefront?.enabled&&!readOnlyBusiness(s)&&!isSuspended(s)&&(!s.demo||s.storefront.expires>Date.now());
   if(!action&&req.method==='GET'){
     if(!available(shop))fail('This storefront is closed.',404);
     const store=shop.stores.find(s=>s.id===shop.storefront.store);
@@ -185,6 +213,8 @@ export async function api(req,env){
   const u=new URL(req.url),path=u.pathname.slice('/api/'.length),db=env.DB;
   if(!db)fail('Workspace storage is unavailable.',503);
   if(path==='platform/businesses')return await businessDirectory(req,env,u);
+  const platformRoute=path.match(/^platform\/businesses\/([A-Za-z0-9-]{1,64})\/(suspend|reactivate)$/);
+  if(platformRoute)return await suspensionAction(req,env,u,platformRoute[1],platformRoute[2]);
   if(path==='stripe/webhook'&&req.method==='POST')return await webhook(req,env);
   if(req.method==='POST'&&req.headers.get('Origin')&&req.headers.get('Origin')!==u.origin)fail('Invalid request origin.',403);
   const b=req.method==='POST'?await req.json():{};
@@ -193,9 +223,10 @@ export async function api(req,env){
   if(req.method==='POST'&&path==='demo')return await start(db,req,b,true);
   if(req.method==='POST'&&path==='onboard')return await start(db,req,b,false);
   let m=await session(req,db);
-  if(path==='identity')return json({localSignOut:env.LOCAL_AUTH===true&&!!principal(req),signedIn:!!principal(req),email:mail(req),workspaces:principal(req)?(await query(db,'SELECT m.org_id,json_extract(o.document,\'$.name\') as name FROM members m JOIN organizations o ON m.org_id=o.id WHERE principal=?',principal(req)).all()).results:[]});
+  if(path==='identity')return json({localSignOut:env.LOCAL_AUTH===true&&!!principal(req),signedIn:!!principal(req),email:mail(req),workspaces:principal(req)?(await query(db,'SELECT m.org_id,json_extract(o.document,\'$.name\') as name,json_extract(o.document,\'$.suspension.at\') IS NOT NULL AS suspended FROM members m JOIN organizations o ON m.org_id=o.id WHERE principal=?',principal(req)).all()).results.map(w=>({...w,suspended:!!w.suspended})):[]});
   if(path==='switch'&&req.method==='POST'){
     const member=await query(db,'SELECT * FROM members WHERE org_id=? AND principal=?',String(b.org),principal(req)||'').first()||fail('Workspace not found.',404);
+    if(isSuspended(JSON.parse((await doc(db,member.org_id)).document)))suspendedFail();
     return await login(db,member,req,false);
   }
   if(path==='join'&&req.method==='POST'){
@@ -203,6 +234,7 @@ export async function api(req,env){
     const inv=await query(db,'SELECT * FROM invites WHERE token=? AND expires>?',await hash(str(b.token)),Date.now()).first();
     if(!inv||inv.email!==mail(req))fail('This invitation is invalid or belongs to a different email.',403);
     const s=JSON.parse((await doc(db,inv.org_id)).document),name=required(b.name,'your name');
+    if(isSuspended(s))suspendedFail();
     const stmt=query(db,'INSERT OR IGNORE INTO members SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM members WHERE org_id=?)<?',inv.org_id,principal(req),name,mail(req),inv.role,inv.org_id,plans[s.plan].staff);
     const result=await stmt.run();if(!result.meta.changes)fail('This invitation cannot add another member.',409);
     await query(db,'DELETE FROM invites WHERE token=?',inv.token).run();
@@ -210,6 +242,8 @@ export async function api(req,env){
   }
   if(!m)fail('Choose a workspace to continue.',401);
   const id=m.org_id;
+  if(path==='logout'&&req.method==='POST'){const t=(req.headers.get('Cookie')||'').match(/rp_session=([a-f0-9-]+)/)?.[1];if(t)await query(db,'DELETE FROM sessions WHERE token=?',await hash(t)).run();return json({ok:true},200,{'Set-Cookie':'rp_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'})}
+  if(isSuspended(JSON.parse((await doc(db,id)).document)))suspendedFail();
   if(path==='email/status'&&req.method==='GET'){
     permit(m.role,['Owner']);
     const counts=(await query(db,'SELECT kind,status,count(*) AS count FROM email_outbox WHERE org_id=? GROUP BY kind,status',id).all()).results;
@@ -337,5 +371,5 @@ export async function api(req,env){
   }
   if(path==='plan')b.memberCount=(await members(db,id)).length;
   return json(await write(db,id,s=>change(s,path,b,m),env,path==='customer/remove'?b.id:null));
- }catch(e){return json({error:e.status?e.message:'RetailPilot could not complete this request.'},e.status||500)}
+ }catch(e){return json({error:e.status?e.message:'RetailPilot could not complete this request.',...(e.status&&e.code?{code:e.code}:{})},e.status||500)}
 }

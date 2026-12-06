@@ -1,0 +1,92 @@
+# RetailPilot project handoff
+
+Updated 6 December 2026. This file summarizes the repository and known next steps for a future developer or AI agent. Treat source code and current test results as authoritative when details differ.
+
+## Project
+
+RetailPilot is a retail management web app for independent shops. The demo workspace is Northline Outfitters, a fictional two store business. The app supports separate business workspaces and per workspace roles. Repository: `tech-raffay/RetailPilot`, branch `main`.
+
+## Run and verify
+
+- Requires Node.js 22.13 or later.
+- `npm ci` installs development dependencies.
+- `npm start` runs the local server. Open `http://127.0.0.1:4173/welcome.html` for the demo and plans, or the root for the workspace.
+- Local SQLite data is in ignored `.retailpilot/retail.sqlite`. Set `RETAILPILOT_DATA_DIR` to change it.
+- `npm test` runs API and business logic tests.
+- `npm run test:e2e` runs Playwright browser tests, requiring Chromium.
+- `npm run build` builds the Cloudflare Worker bundle under ignored `dist/`.
+- `npm run backup` creates a checked SQLite snapshot. Stop the server before copying/restoring the whole data directory.
+- Never commit `.env.local`, database files, Stripe keys, webhook secrets or email credentials.
+
+## Implemented product areas
+
+- Business workspaces, owner/manager/cashier access, staff invitations and plan limits.
+- Product catalog, variant/barcode lookup, CSV catalog import, inventory across stores, adjustments, low stock alerts and purchasing/receiving.
+- POS checkout, VAT and discounts, receipts, order history, returns and stock restoration.
+- Customers, customer purchase history and opt-in loyalty points/rewards.
+- Reports, date/store filters and CSV exports.
+- Optional online click and collect storefront using shared inventory. Guest checkout and store pickup/collection are supported.
+- Stripe test Checkout for connected merchant accounts, signature-verified webhooks, pending stock reservations, expiry handling, refunds, deduplication and plan subscription billing configuration.
+- Resend transactional receipts, low stock alerts, invitations and an email delivery queue.
+- Platform operator business directory at `/platform.html`. Access requires exact trusted principal IDs in the server side `RETAILPILOT_PLATFORM_ADMINS` allowlist. Directory shows business identity, plan/billing, aggregate usage counts and access state. Demo workspaces are excluded. The allowlist defaults empty.
+- Platform operator workspace suspension and reactivation (`POST /api/platform/businesses/:id/suspend` with a required `reason`, and `/reactivate`). Same-origin and allowlist checks apply. Stored as `suspension {at, by, reason}` in the workspace document and audited. While suspended: workspace API, switching, invitation acceptance and storefront are blocked with error code `workspace_suspended`; logout and identity still work; records, billing state and Stripe webhooks are untouched. Demo workspaces cannot be suspended. Suspension does not cancel Stripe subscriptions.
+- Local development auth and isolated demo sessions.
+
+The product requirements document remains the broader scope reference. Check it in Downloads or the original conversation if available. Do not assume every PRD item is completed just because a similar feature exists.
+
+## Current release / verification facts
+
+- Workspace suspension/reactivation was added on 6 December 2026 on top of `5c216b6`. Check `git log` for the commit hash and whether it was pushed.
+- Latest run: backend tests 25 passing (new suspension test included), Playwright 16 passing, Cloudflare Worker build succeeded.
+- Suspension UI was smoke tested with Playwright against an isolated temporary database on port 4176: operator suspend dialog with required reason, directory status at desktop and mobile width, merchant blocked with a support message, reactivation and merchant access restored.
+- In this Windows shell, `http_proxy` is set; Playwright's local web server check needs `NO_PROXY=127.0.0.1,localhost` or it reports port 4174 as already used.
+- Before that, the last commit was `5c216b6` (platform business directory).
+- Platform directory was additionally smoke tested against an isolated local database. Operator sign in, successful usage counts, search, mobile width, protected reserved signup and denial for a regular account worked.
+- An earlier isolated connected Stripe sandbox verification did complete a £1 GBP storefront payment, signed webhook settlement, receipt queueing, full refund and stock restoration. This was recorded in README on 23 November 2026.
+- A separate later manual Stripe Checkout experiment was still open/unpaid at last check on 24 November 2026. Its verifier was temporary and did not represent a production order. Because the test flow is stale, recheck before resuming it. Never report payment success without checking the Stripe session and local order record.
+- Local app was restarted at `http://127.0.0.1:4175` after the last code change. Availability is not guaranteed after machine restart.
+- Latest code was pushed to GitHub. Hosted deployment of the platform directory was not confirmed.
+
+## Known work remaining
+
+### Product / platform
+
+1. Done: platform operator workspace suspension and reactivation. Possible follow ups: optionally revoke active sessions on suspend, notify the owner by email, add an operator filter for suspended businesses, and decide whether suspension should pause Stripe billing.
+2. Continue the remaining PRD milestones after reviewing the actual PRD. README lists WhatsApp delivery, offline POS queue, AI forecasts, custom domains and production monitoring as later work.
+3. Deploy the latest source to the hosted private pilot and smoke test the deployed directory, only if deployment credentials and the intended environment are available.
+4. Consider the production-readiness gap. Live payments and terminals, provider onboarding, monitoring, operational recovery and production support are not established by sandbox/local testing.
+
+### User supplied provider configuration
+
+- The merchant previously connected a Stripe test account and provided rotated test credentials. Secrets were entered locally in `.env.local`. Do not repeat, print, commit, or request secret values.
+- The user created a Cloudflare account but asked to skip creating/exporting a D1 database export and move on.
+- Resend was configured, and the user received one test receipt successfully.
+- A test storefront purchase was started, but the later session expired or remained unpaid. If this test still matters, create a fresh isolated test checkout only after verifying available local env and webhook state. Do not reuse an expired checkout.
+
+## Architecture map
+
+- `src/api.js`: API routing, authentication/tenant checks and business endpoint orchestration.
+- `src/business.js`, `src/catalog.js`, `src/catalog-import.js`: shop logic, sample data/plans and import validation.
+- `src/payments.js`, `src/email.js`: Stripe and transactional email integration.
+- `scripts/dev.mjs`: local HTTP server, local authentication and static assets.
+- `scripts/local-db.mjs`, `drizzle/`: SQLite adapter and schema.
+- `public/`: browser application. Main views and interaction code are split across JS modules; `platform.html` and `platform.js` implement the operator directory.
+- `scripts/retail.test.mjs`: API/logic acceptance coverage.
+- `tests/browser/retail.spec.js`: Playwright product journeys.
+- `scripts/build.mjs`: bundles source and static assets into the Worker in `dist/server/index.js`.
+
+## Security and data boundaries
+
+- Workspaces and records are tenant scoped. Preserve server-side authorization for every new route and action.
+- Platform operator IDs are explicit principals, not shop owner roles. Do not infer super admin rights from tenant membership.
+- Demo data is disposable and must not be confused with merchant records.
+- Never emit environment variables, full customer/order details or secrets in logs or handoff docs.
+- Test payment flows with the Stripe test environment and isolated fixtures. Verify webhooks with signatures.
+
+## Suggested starting steps for the next agent
+
+1. Read this file, `README.md`, package scripts, the PRD and the current git status.
+2. Confirm the local branch and latest commit before editing.
+3. Pick the next narrow deliverable from the remaining PRD milestones (WhatsApp delivery, offline POS queue, AI forecasts, custom domains, production monitoring).
+4. Inspect the existing authorization, tenant data model and test conventions before changing the API.
+5. Add focused coverage for the user requested behavior, run relevant project checks, update this handoff with verified results, commit and push if that matches the user's continuing instruction.
