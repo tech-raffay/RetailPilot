@@ -78,6 +78,16 @@ Reconnection and opening the workspace trigger sync. The app retries unconfirmed
 
 To try it with sample stock, open the demo POS, set the browser network to Offline and sell one London `JKT-001` for £59.99 cash. Check the provisional receipt and the estimate of 9 units. Restore the connection and look up the reference in **Orders**.
 
+## Inventory forecasting
+
+Owners and managers can open **Inventory → Forecast** at `/#inventory/forecast`. Choose a store, a sales history of 28, 56 or 84 days and a target of 7, 14 or 28 days of cover. Search by SKU or store and filter by sales pace, stockout risk or suggested reorders. **Export CSV** includes all filtered results across pages.
+
+Each row estimates demand for one variant at one store. The calculation uses paid units per completed UTC day, including zero-sales days. The first paid sale or recorded stock movement sets the earliest observation. Fewer than seven days means **Learning**. Fast sellers average at least one unit per day and slow sellers average less than one per week. Dead stock flags units with 60 complete days of history and no paid sale or positive stock movement during that time.
+
+Stockout dates use whole days of remaining stock at the observed pace, assuming no deliveries. The suggested order rounds expected sales up to whole units, adds the product's low-stock threshold as a buffer and subtracts on-hand stock and open orders. New variants, zero demand and dead stock get no suggested order. Check promotions, supplier lead times and periods when customers could not buy because stock was unavailable.
+
+Choose **Review** for weekly sales and a breakdown. Select a supplier and confirm the quantity to record an order. Contact the supplier separately. The server checks stock, threshold and incoming quantities again when saving. Record deliveries in **Suppliers → Purchase orders**.
+
 ## Sales reports
 
 Owners and managers can filter **Reports** by store, channel and the last 7, 30 or 90 UTC days. Paid sales, average order and gross profit compare against the preceding period of equal length. Paid sales include VAT. Gross profit subtracts VAT and the recorded cost of goods. Weekday averages include days with zero sales and the current day so far. Payment shares use paid sales. Refunded orders drop out of the original sales period.
@@ -176,4 +186,4 @@ On 23 November 2026, a £1.00 GBP card sale through hosted Stripe Checkout was v
 
 Catalog and variants, barcode lookup, store inventory, adjustments, low-stock alerts, POS discounts and configurable VAT, cash and test-card checkout, printed receipts, orders and full returns, store-specific dashboard periods, reports and CSV exports, customer history, suppliers and purchase-order receiving, role-based staff invitations, subscription limits and workspace settings.
 
-Offline queue, AI forecasts, custom domains, and production monitoring are later milestones.
+Demand estimates use a historical average. Seasonality models, offline startup, custom domains and production monitoring are later milestones.

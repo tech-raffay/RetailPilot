@@ -1,4 +1,5 @@
 import {cashReference,stockAfterQueue,pendingCash,queueBanner,removeResolved,resolvePrompt,showPending,showQueue,submitSale,syncCash} from './offline.js';
+import {forecastDetail,forecastExport,forecastHelp} from './forecast.js';
 import {reportOrders} from './analytics.js';
 import {ctx,buyer,esc,icon,money,initials,api,load,notify,modal,close,btn,field,form,lowItems,localStore,storeName,orders,date,csv,owner,cashRole,empty} from './core.js';
 import {dashboard,best} from './dashboard.js';
@@ -11,8 +12,8 @@ const nav=[
 ];
 const links=nav.flatMap(n=>n[1]);const app=document.querySelector('#app');let busy=false,lastScope;
 function allowed(id){return (!cashRole()||['pos','orders','products','customers'].includes(id))&&(owner()||!['staff','billing','settings'].includes(id))}
-function resetPage(id){ctx.page=id;ctx.q='';ctx.filter='All';ctx.pageNo=0;ctx.tab=id==='inventory'?'Stock levels':id==='suppliers'?'Suppliers':'Overview'}
-function go(id){if(!allowed(id))id=cashRole()?'pos':'overview';if(ctx.page!==id)resetPage(id);if(location.hash!=='#'+id)history.pushState(null,'','#'+id);close();render();window.scrollTo(0,0)}
+function resetPage(id){ctx.forecastFilter='All variants';ctx.page=id;ctx.q='';ctx.filter='All';ctx.pageNo=0;ctx.tab=id==='inventory'?'Stock levels':id==='suppliers'?'Suppliers':'Overview'}
+function go(id){if(!allowed(id))id=cashRole()?'pos':'overview';if(ctx.page!==id||ctx.tab==='Forecast')resetPage(id);if(location.hash!=='#'+id)history.pushState(null,'','#'+id);close();render();window.scrollTo(0,0)}
 function render(){const r=links.find(x=>x[0]===ctx.page);if(!r)return;
  app.innerHTML=`<div class="shell ${ctx.page==='pos'?'register':''}"><button class="scrim" data-act="menu" aria-label="Close navigation"></button><aside class="sidebar"><a href="#overview" class="brand"><img src="/mark.svg" alt="" width="32" height="32"><span>Retail<span>Pilot</span></span></a><button class="workspace-switch" data-act="workspace"><span class="shop-icon">${icon('store',19)}</span><span class="workspace-name"><b>${esc(ctx.s.name)}</b><small><i></i> ${ctx.s.demo?'Demo workspace':'Business workspace'}</small></span>${icon('switch',14)}</button><nav>${nav.map(([group,items])=>{const a=items.filter(i=>allowed(i[0]));return a.length?`<div class="nav-group"><h3>${group}</h3>${a.map(([id,label,ic])=>`<a href="#${id}" class="nav-link ${id===ctx.page?'active':''}" ${id===ctx.page?'aria-current="page"':''}>${icon(ic,18)}<span>${label}</span>${id==='inventory'&&lowItems().length?`<small class="nav-number">${lowItems().length}</small>`:''}</a>`).join('')}</div>`:''}).join('')}</nav><div class="sidebar-foot"><button class="help-link" data-act="help">${icon('help',17)} Help &amp; shortcuts</button><button class="profile" data-act="workspace"><span class="avatar">${initials(esc(ctx.member.name))}</span><span><b>${esc(ctx.member.name)}</b><small>${esc(ctx.member.role)}</small></span>${icon('switch',15)}</button></div></aside><div class="main-shell"><header class="topbar"><div class="crumb"><button data-act="menu" class="iconbtn mobile-menu" aria-label="Toggle navigation">${icon('menu')}</button><span class="crumb-icon">${icon('panel',17)}</span><span class="crumb-parent">Workspace</span><span class="slash">/</span><strong>${r[1]}</strong></div><div class="top-actions"><button class="global-search" data-act="search">${icon('search',16)}<span>Search anything...</span><kbd>⌘ K</kbd></button><i class="vline"></i><button class="bell iconbtn" data-act="notifications" aria-label="Inventory notifications">${icon('bell',19)}${lowItems().length?'<i></i>':''}</button><span class="top-avatar">${initials(esc(ctx.member.name))}</span></div></header><main><div class="context-row"><span class="location-select">${icon('store',15)}<select aria-label="Store location" data-select="store">${(ctx.page==='pos'?[]:[['all','All stores']]).concat(ctx.s.stores.map(s=>[s.id,s.name])).map(([id,name])=>`<option value="${esc(id)}" ${id===(ctx.page==='pos'?localStore():ctx.store)?'selected':''}>${esc(name)}</option>`).join('')}</select></span><span class="context-sep"></span><span class="today">${date(Date.now(),{weekday:'short',day:'numeric',month:'short',year:'numeric'})}</span></div><div id="pagebody">${r[3]()}</div><footer class="page-foot">${ctx.platformAdmin?'<a href="/platform.html">Platform administration</a>':''}<a href="/welcome.html">RetailPilot demo &amp; pricing</a><a href="/privacy.html" target="_blank" rel="noopener">Customer privacy notice</a><span>${esc(ctx.s.name)}</span></footer></main></div></div>`;
  document.querySelector('.context-row').insertAdjacentHTML('afterend',queueBanner());
@@ -84,7 +85,19 @@ async function act(action,id=''){
  if(action==='close')return close();
  if(action==='menu')return document.querySelector('.shell').classList.toggle('menu-open');
  if(action==='prev'||action==='next'){ctx.pageNo+=action==='prev'?-1:1;return bodyOnly()}
- if(action==='tab'){ctx.tab=id;ctx.pageNo=0;return bodyOnly()}
+ if(action==='tab'){
+   if(ctx.page==='inventory'&&(ctx.tab==='Forecast'||id==='Forecast')){
+     history.pushState(null,'','#inventory'+(id==='Forecast'?'/forecast':''));
+     ctx.q='';ctx.forecastFilter='All variants';
+   }
+   ctx.tab=id;ctx.pageNo=0;return bodyOnly();
+ }
+ if(ctx.page==='inventory'&&ctx.tab==='Forecast'&&!cashRole()){
+   if(action==='forecastHelp')return forecastHelp();
+   if(action==='forecastDetail')return forecastDetail(id);
+   if(action==='forecastExport')return forecastExport();
+   if(action==='forecastRefresh'){close();return refresh('Forecast updated.')}
+ }
  if(action==='low'){go(cashRole()?'products':'inventory');if(!cashRole()){ctx.tab='Low stock';bodyOnly()}return}
  if(action==='cartAdd')return add(id);
  if(action==='cartMinus'){if(--ctx.cart[id]<=0)delete ctx.cart[id];ctx.cartKey=crypto.randomUUID();return bodyOnly()}
@@ -107,7 +120,9 @@ async function act(action,id=''){
  await showForm(action,id);if(action==='search'){searchGlobal();document.querySelector('#global-search').focus()}
 }
 document.addEventListener('click',async e=>{const a=e.target.closest('a[href^="#"]');if(a&&ctx.s){e.preventDefault();return go(a.hash.slice(1))}const b=e.target.closest('[data-act]');if(!b)return;e.preventDefault();if(b.disabled)return;try{await act(b.dataset.act,b.dataset.id)}catch(err){notify(err.message)}});
-document.addEventListener('change',e=>{const t=e.target,key=t.dataset.select;if(key==='store'){if(Object.keys(ctx.cart).length)resetCart();ctx.store=t.value;ctx.pageNo=0;render()}else if(key==='days'){ctx.days=Number(t.value);bodyOnly()}else if(key==='filter'){ctx.filter=t.value;ctx.pageNo=0;bodyOnly()}else if(key==='customer'){ctx.customer=t.value;ctx.redeemReward=false;ctx.cartKey=crypto.randomUUID();bodyOnly()}else if(t.name==='method'){const f=document.querySelector('#cash-input');if(f){f.hidden=t.value!=='Cash';f.querySelector('input').disabled=f.hidden}}});
+document.addEventListener('change',e=>{const t=e.target,key=t.dataset.select;if(['coverDays','historyDays','forecastFilter'].includes(key)){
+  ctx[key]=key==='forecastFilter'?t.value:Number(t.value);ctx.pageNo=0;bodyOnly();
+ }else if(key==='store'){if(Object.keys(ctx.cart).length)resetCart();ctx.store=t.value;ctx.pageNo=0;render()}else if(key==='days'){ctx.days=Number(t.value);bodyOnly()}else if(key==='filter'){ctx.filter=t.value;ctx.pageNo=0;bodyOnly()}else if(key==='customer'){ctx.customer=t.value;ctx.redeemReward=false;ctx.cartKey=crypto.randomUUID();bodyOnly()}else if(t.name==='method'){const f=document.querySelector('#cash-input');if(f){f.hidden=t.value!=='Cash';f.querySelector('input').disabled=f.hidden}}});
 document.addEventListener('input',e=>{if(e.target.id==='filterSearch'){ctx.q=e.target.value;ctx.pageNo=0;const pos=e.target.selectionStart;bodyOnly();const el=document.querySelector('#filterSearch');el.focus();el.setSelectionRange(pos,pos)}if(e.target.id==='global-search')searchGlobal(e.target.value)});
 document.addEventListener('keydown',e=>{
  if(e.defaultPrevented||e.isComposing||!ctx.s)return;
@@ -186,13 +201,23 @@ document.addEventListener('submit',async e=>{const f=e.target.closest('form[data
  }
  if(action==='invite'){const r=await api(action,b);modal(r.sent?'Invitation emailed':r.queued?'Invitation email queued':'Invitation ready','<p>Share this link with '+esc(b.email)+'.</p><input class="full" readonly value="'+esc(r.link)+'" aria-label="Invitation link">');return}
  const r=await api(action,b);if(action==='onboard'||action==='join'){await load();resetCart();ctx.store='all';go('overview');notify('Workspace ready.');return}
+ if(action==='purchase'&&b.expectedIncoming!==undefined){
+   close();await refresh(r.id+' placed. '+r.qty+' units added to open orders.');return;
+ }
  close();await refresh(action==='refund'?'Return recorded.':'Changes saved.');if(action==='refund')orderDetail(r.id)
  }catch(err){
    if(err.code==='checkout_cancelled')ctx.cartKey=crypto.randomUUID();
    f.querySelector('.form-error').textContent=err.message;
  }finally{busy=false;button.disabled=false}});
-window.addEventListener('popstate',()=>{if(ctx.s){const id=location.hash.slice(1);resetPage(links.some(r=>r[0]===id)&&allowed(id)?id:cashRole()?'pos':'overview');render()}});
-async function boot(){try{try{await load()}catch(e){const suspended=e.code==='workspace_suspended';if(e.status!==401&&!suspended)throw e;const who=await api('identity');const open=who.workspaces.find(w=>!w.suspended);if(open)await api('switch',{org:open.org_id});else if(who.workspaces.length)throw suspended?e:new Error('Your workspaces are suspended. Contact RetailPilot support to restore access.');else await api('demo',{role:'Owner'});await load()}const target=location.hash.slice(1);resetPage(links.some(r=>r[0]===target)&&allowed(target)?target:cashRole()?'pos':'overview');render();const params=new URLSearchParams(location.search);if(params.get('onboarding')==='expired')notify('Stripe link expired. Select Continue Stripe setup for a fresh link.');if(params.has('new'))await showForm('onboardForm');if(params.has('invite')){const token=params.get('invite');modal('Accept team invitation',ctx.signedIn?form('join',field('Your name','name')+'<input type="hidden" name="token" value="'+esc(token)+'">','Join workspace'):'<a class="btn primary" target="_top" href="/signin-with-chatgpt?return_to='+encodeURIComponent(location.pathname+location.search)+'">Sign in to accept</a>')}}
+function openLocation(){
+ const id=location.hash.slice(1);
+ if(id==='inventory/forecast'&&allowed('inventory')){
+   resetPage('inventory');ctx.tab='Forecast';
+ }else resetPage(links.some(r=>r[0]===id)&&allowed(id)?id:cashRole()?'pos':'overview');
+ render();
+}
+window.addEventListener('popstate',()=>{if(ctx.s){close();openLocation()}});
+async function boot(){try{try{await load()}catch(e){const suspended=e.code==='workspace_suspended';if(e.status!==401&&!suspended)throw e;const who=await api('identity');const open=who.workspaces.find(w=>!w.suspended);if(open)await api('switch',{org:open.org_id});else if(who.workspaces.length)throw suspended?e:new Error('Your workspaces are suspended. Contact RetailPilot support to restore access.');else await api('demo',{role:'Owner'});await load()}openLocation();const params=new URLSearchParams(location.search);if(params.get('onboarding')==='expired')notify('Stripe link expired. Select Continue Stripe setup for a fresh link.');if(params.has('new'))await showForm('onboardForm');if(params.has('invite')){const token=params.get('invite');modal('Accept team invitation',ctx.signedIn?form('join',field('Your name','name')+'<input type="hidden" name="token" value="'+esc(token)+'">','Join workspace'):'<a class="btn primary" target="_top" href="/signin-with-chatgpt?return_to='+encodeURIComponent(location.pathname+location.search)+'">Sign in to accept</a>')}}
  catch(e){app.innerHTML='<div class="startup"><img src="/mark.svg" width="42" alt=""><b>RetailPilot</b><p>'+esc(e.message)+'</p><button class="btn primary" id="retry">Retry connection</button></div>';document.querySelector('#retry').onclick=boot}}
 window.addEventListener('storage',event=>{if(event.key==='retailpilot-signout')location.replace('/local/signin')});
 function connectionChanged(){

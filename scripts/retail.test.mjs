@@ -6,6 +6,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {api} from '../src/api.js';
+import {demandPlan} from '../public/demand.js';
 import {openDatabase} from './local-db.mjs';
 import {verifyEvent} from '../src/payments.js';
 import {flushEmail} from '../src/email.js';
@@ -17,6 +18,56 @@ async function call(path,body,cookie='',person='',email='',env={}){
 }
 async function demo(role='Owner'){const r=await call('demo',{role});assert.equal(r.status,200);return r.cookie}
 const cart=(key,qty=2)=>({key,method:'Cash',store:'london',items:[{id:'JKT-001',qty}],received:200000});
+test('forecasts use completed UTC days, paid lines by store, and outstanding deliveries only',()=>{
+ const day=86400000,today=Date.UTC(2026,11,23),now=today+day/2;
+ const order=(days,qty,status='Paid',store='a')=>({date:today-days*day,status,store,items:[{id:'p',qty}]});
+ const shop={stores:[{id:'a'},{id:'b'}],products:[{id:'p',sku:'A',threshold:4,stock:{a:5,b:0}}],
+   movements:[],orders:[order(28,14),order(1,15),order(29,50),order(0,50),
+     order(3,40,'Pending'),order(2,8,'Refunded'),order(2,5,'Cancelled'),order(28,3,'Paid','b')],
+   purchaseOrders:[{store:'a',product:'p',qty:6,status:'Ordered'},{store:'a',product:'p',qty:8,status:'Received'},
+     {store:'b',product:'p',qty:10,status:'Ordered'}]};
+ const [a,b]=demandPlan(shop,{now});
+ assert.equal(a.units,29);
+ assert.deepEqual(a.weeks,[14,0,0,15]);
+ assert.equal(a.pace,'Fast');
+ assert.equal(a.stockout,today+4*day);
+ assert.equal(a.demand,15);
+ assert.equal(a.incoming,6);
+ assert.equal(a.reorder,8);
+ assert.equal(b.pace,'Slow');
+ assert.equal(b.stockout,today);
+ assert.equal(b.reorder,0);
+ assert.equal(demandPlan(shop,{now,store:'a',cover:28})[0].reorder,22);
+ assert.equal(demandPlan(shop,{now,store:'a',history:56})[0].units,79);
+});
+
+test('old inactive items are distinct from new, restocked or never observed stock',()=>{
+ const day=86400000,now=Date.UTC(2026,11,23);
+ const shop={stores:[{id:'s'}],products:['old','new','added','unknown','quiet'].map(id=>({id,sku:id,threshold:10,stock:{s:5}})),
+   orders:[{store:'s',date:now-70*day,status:'Paid',items:[{id:'old',qty:100}]},
+     {store:'s',date:now-2*day,status:'Paid',items:[{id:'new',qty:8}]}],
+   movements:[['added',75],['added',1],['quiet',35]].map(([product,days])=>({product,date:now-days*day,store:'s',delta:5})),
+   purchaseOrders:[]};
+ const rows=demandPlan(shop,{now,history:84});
+ const byId=id=>rows.find(r=>r.product.id===id);
+ assert.equal(byId('old').pace,'Dead stock');
+ assert.equal(byId('new').pace,'Learning');
+ assert.equal(byId('added').dead,false);
+ assert.equal(byId('unknown').days,0);
+ assert.equal(byId('quiet').pace,'No sales');
+ assert.ok(rows.every(r=>!r.reorder&&r.stockout===null));
+});
+
+test('simultaneous orders from the same forecast cannot double the incoming quantity',async()=>{
+ const c=await demo();
+ const order={product:'JKT-001',store:'london',supplier:'v0',qty:5,expectedIncoming:0,expectedOnHand:10,expectedThreshold:9};
+ const results=await Promise.all([call('purchase',order,c),call('purchase',order,c)]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+ assert.equal((await call('purchase',{...order,expectedIncoming:5,expectedOnHand:9},c)).status,409);
+ assert.equal((await call('state',undefined,c)).body.workspace.purchaseOrders.length,1);
+ assert.equal((await call('purchase',order,await demo('Cashier'))).status,403);
+});
+
 test('health reads workspace storage without disclosing records or database errors',async()=>{
  const health=await call('health');
  assert.equal(health.status,200);

@@ -132,6 +132,12 @@ export function change(s,action,b,m){
     const row={id:uid(),name:required(b.name,'a name'),email:str(b.email),phone:str(b.phone),consent:!!b.consent};s[action==='customer'?'customers':'suppliers'].push(row);out=row;
   }else if(action==='purchase'){
     const p=productFor(s,b.product);storeFor(s,b.store);if(!s.suppliers.some(x=>x.id===b.supplier))fail('Select a supplier.');
+    if(b.expectedIncoming!==undefined){
+      const incoming=s.purchaseOrders.reduce((total,po)=>total+(po.product===p.id&&po.store===b.store&&po.status==='Ordered'?po.qty:0),0);
+      if(incoming!==Number(b.expectedIncoming)||(p.stock[b.store]||0)!==Number(b.expectedOnHand)||p.threshold!==Number(b.expectedThreshold)){
+        fail('Stock or orders changed. Refresh the forecast before placing this order.',409);
+      }
+    }
     const row={id:'PO-'+(1001+s.purchaseOrders.length),product:p.id,qty:num(b.qty,1,99999),store:b.store,supplier:b.supplier,date:Date.now(),status:'Ordered'};s.purchaseOrders.push(row);out=row;
   }else if(action==='receive'){
     const po=s.purchaseOrders.find(x=>x.id===b.id)||fail('Purchase order not found.',404);
