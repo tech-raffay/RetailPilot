@@ -1,4 +1,5 @@
-import {ctx,esc,money,date,orders,net,margin,sum,startDay,dateRange,lowItems,btn,cardTitle,pageTitle,buyer,photo,empty,select,badge,stock,localStore,storeName,table,searchInput,filtered,pager,slice,cashRole,owner,icon,initials} from './core.js';
+import {ctx,esc,money,date,orders,net,margin,sum,startDay,lowItems,btn,cardTitle,pageTitle,buyer,photo,empty,select,badge,stock,localStore,storeName,table,searchInput,filtered,filteredProducts,pager,slice,cashRole,owner,icon,initials} from './core.js';
+import {reportOrders,reportInsights,comparison} from './analytics.js';
 import {rangeSelect,best} from './dashboard.js';
 import {retailPlans,planAllowance} from './plans.js';
 const tr=(cells,act='',id='')=>`<tr ${act?`class="clickrow" data-act="${act}" data-id="${esc(id)}" tabindex="0"`:''}>${cells.map(x=>'<td>'+x+'</td>').join('')}</tr>`;
@@ -6,8 +7,8 @@ const productCell=p=>`<span class="product-cell">${photo(p)}<span><b>${esc(p.nam
 export const tabs=(names)=>`<div class="tabs">${names.map(n=>`<button data-act="tab" data-id="${esc(n)}" class="${ctx.tab===n?'active':''}">${esc(n)}</button>`).join('')}</div>`;
 const options=values=>values.map(s=>[s,s]);
 function listing(title,desc,action,controls,cols,data,row){return pageTitle(title,desc,action)+`<section class="panel listing"><div class="toolbar">${controls}<span class="count">${data.length} records</span></div>${table(cols,slice(data).map(row))}${pager(data.length)}</section>`}
-export function products(){const data=ctx.s.products.filter(p=>filtered([p.name,p.sku,p.barcode,p.color,p.size])&&(ctx.filter==='All'||p.category===ctx.filter));
- return listing('Products','Manage your product catalog and variants.',cashRole()?'':btn('Import CSV','catalogImportForm','upload')+btn('Add product','productForm','plus','primary'),searchInput('Search products, SKU or barcode')+select('filter',options(['All',...new Set(ctx.s.products.map(p=>p.category))]),ctx.filter,'Category'),['Product','SKU','Category','Price','Stock'],data,p=>tr([productCell(p),esc(p.sku),esc(p.category),money(p.price),String(stock(p))],'showProduct',p.id))}
+export function products(){const data=filteredProducts();
+ return listing('Products','Manage your product catalog and variants.',cashRole()?'':btn('Print labels','barcodeLabels','print')+btn('Import CSV','catalogImportForm','upload')+btn('Add product','productForm','plus','primary'),searchInput('Search products, SKU or barcode')+select('filter',options(['All',...new Set(ctx.s.products.map(p=>p.category))]),ctx.filter,'Category'),['Product','SKU','Category','Price','Stock'],data,p=>tr([productCell(p),esc(p.sku),esc(p.category),money(p.price),String(stock(p))],'showProduct',p.id))}
 export function inventory(){
  const moves=ctx.tab==='Movements',low=ctx.tab==='Low stock';
  const rows=moves?ctx.s.movements.filter(m=>(ctx.store==='all'||m.store===ctx.store)&&filtered([m.name,m.reason,m.ref])).reverse():ctx.s.products.flatMap(p=>ctx.s.stores.filter(s=>(ctx.store==='all'||ctx.store===s.id)&&(!low||(p.stock[s.id]||0)<=p.threshold)&&filtered([p.name,p.sku,s.name])).map(s=>({p,s,n:p.stock[s.id]||0})));
@@ -18,27 +19,31 @@ export function sales(){const data=orders().filter(o=>filtered([o.id,buyer(o.cus
 export function customers(){const data=ctx.s.customers.filter(c=>filtered([c.name,c.email]));return listing('Customers','Customer profiles and purchase history.',btn('Add customer','customerForm','plus','primary'),searchInput('Search customers'),['Customer','Email','Orders','Total spent'],data,c=>{const os=orders().filter(o=>o.customer===c.id&&o.status==='Paid');return tr([`<span class="person"><span class="avatar small">${initials(esc(c.name))}</span><b>${esc(c.name)}</b></span>`,esc(c.email),os.length,money(sum(os,net))],'customerDetail',c.id)})}
 export function suppliers(){const po=ctx.tab==='Purchase orders';return pageTitle('Suppliers','Manage suppliers, purchase orders, and deliveries.',btn(po?'New purchase order':'Add supplier',po?'poForm':'supplierForm','plus','primary'))+`<section class="panel listing">${tabs(['Suppliers','Purchase orders'])}${po?table(['Order','Supplier','Product','Qty','Store','Status',''],ctx.s.purchaseOrders.map(o=>tr([esc(o.id),esc(ctx.s.suppliers.find(s=>s.id===o.supplier)?.name),esc(ctx.s.products.find(p=>p.id===o.product)?.name),o.qty,esc(storeName(o.store)),badge(o.status),o.status==='Ordered'?btn('Receive','receive','','text',`data-id="${o.id}"`):''])),'No purchase orders yet'):table(['Supplier','Email','Phone'],ctx.s.suppliers.map(s=>tr([esc(s.name),esc(s.email),esc(s.phone||'—')])),'No suppliers yet')}</section>`}
 export function reports(){
-  const paid = dateRange(orders(),ctx.days).filter(order => order.status === 'Paid');
+  const paid = reportOrders();
+  const prior = reportOrders(1);
+  const previousSales = sum(prior,net);
+  const channel = select('filter',[['All','All channels'],...options(['In-store','Online store','Click & collect'])],ctx.filter,'Sales channel');
   const sales = sum(paid,net);
   const end = startDay();
   const start = end - (ctx.days - 1) * 86400000;
   const dateFormat = {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'};
   const period = date(start,dateFormat) + ' – ' + date(end,dateFormat) + ' (UTC)';
-  const actions = rangeSelect() + btn('Export CSV','export','download') + btn('Print / Save PDF','print');
+  const actions = channel + rangeSelect() + btn('Export CSV','export','download') + btn('Print / Save PDF','print');
   const summary = [
-    ['Net sales',money(sales)],
-    ['Average order',money(paid.length ? sales / paid.length : 0)],
-    ['Net profit',money(sum(paid,margin))]
+    ['Paid sales',sales,previousSales],
+    ['Average order',paid.length?sales/paid.length:0,prior.length?previousSales/prior.length:0],
+    ['Gross profit',sum(paid,margin),sum(prior,margin)]
   ];
   const rows = best(paid).map(({p,qty,total}) => tr([
     `<span class="product-cell">${photo(p)}<b>${esc(p.name)}</b></span>`, qty, money(total)
   ]));
   return `<div class="sales-report">
-    ${pageTitle('Reports','Sales and product performance for the selected period.',actions)}
+    ${pageTitle('Reports','Paid orders compared with the previous '+ctx.days+' days.',actions)}
     <header class="report-print-heading">
-      <h1>Sales report</h1><p>${esc(ctx.s.name)} · ${esc(storeName(ctx.store))}</p><p>${period}</p>
+      <h1>Sales report</h1><p>${esc(ctx.s.name)} · ${esc(storeName(ctx.store))}</p><p>${period} &middot; ${esc(ctx.filter==='All'?'All channels':ctx.filter)}</p>
     </header>
-    <div class="summary-strip">${summary.map(([label,value]) => `<div class="panel"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>
+    <div class="summary-strip">${summary.map(([label,value,previous]) => `<div class="panel"><span>${label}</span><strong>${money(value)}</strong>${comparison(value,previous,prior.length)}</div>`).join('')}</div>
+    ${reportInsights(paid)}
     <section class="panel listing">${cardTitle('Product performance','bars')}${rows.length ? table(['Product','Units sold','Sales'],rows) : empty('No paid sales in this period')}</section>
   </div>`;
 }

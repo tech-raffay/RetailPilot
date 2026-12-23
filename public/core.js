@@ -29,6 +29,11 @@ export const empty=(title,sub='')=>`<div class="empty">${icon('package',28)}<str
 export const cashRole=()=>ctx.member.role==='Cashier';
 export const owner=()=>ctx.member.role==='Owner';
 export function filtered(row){return String(row).toLowerCase().includes(ctx.q.toLowerCase())}
+export function filteredProducts(){
+  return ctx.s.products.filter(p=>
+    (ctx.filter==='All'||p.category===ctx.filter)&&filtered([p.name,p.sku,p.barcode,p.color,p.size])
+  );
+}
 export function table(cols,rows,blank='No records found'){return rows.length?`<div class="table-scroll"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`:empty(blank,'Try another filter or add a record.')}
 export function pager(total){const n=Math.ceil(total/20);return n>1?`<div class="pager">${total} results <span>${btn('Previous','prev','','quiet',ctx.pageNo===0?'disabled':'')} ${ctx.pageNo+1} / ${n} ${btn('Next','next','','quiet',ctx.pageNo>=n-1?'disabled':'')}</span></div>`:''}
 export const slice=rows=>rows.slice(ctx.pageNo*20,ctx.pageNo*20+20);

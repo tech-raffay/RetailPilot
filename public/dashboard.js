@@ -17,10 +17,33 @@ function channels(arr){const names=['In-store','Online store','Click & collect']
  const segs=values.map((v,i)=>{const width=total?100*v/total:0;const s=`<circle cx="65" cy="65" r="52" fill="none" stroke="${colors[i]}" stroke-width="14" pathLength="100" stroke-dasharray="${Math.max(0,width-1.1)} ${100-Math.max(0,width-1.1)}" stroke-dashoffset="${-pos}" transform="rotate(-90 65 65)"/>`;pos+=width;return s}).join('');
  return `<article class="panel channels">${cardTitle('Sales by channel','pie')}<div class="ring-wrap"><svg viewBox="0 0 130 130" role="img" aria-label="Sales share by channel"><circle cx="65" cy="65" r="52" fill="none" stroke="#edf0f5" stroke-width="14"/>${segs}</svg><div class="ring-copy"><span>Total sales</span><strong>${total>=100000?'£'+(total/100000).toFixed(1)+'k':money(total,0)}</strong></div></div><div class="channel-list">${names.map((name,i)=>`<div><span><i style="background:${colors[i]}"></i>${name}</span><b>${money(values[i],0)}</b><small>${total?Math.round(values[i]/total*100):0}%</small></div>`).join('')}</div></article>`;
 }
-export function best(arr){const by=new Map();for(const o of arr.filter(o=>o.status==='Paid'))for(const l of o.items){const p=ctx.s.products.find(x=>x.id===l.id);if(!p)continue;const row=by.get(p.name)||{p,qty:0,total:0};row.qty+=l.qty;row.total+=l.qty*l.price*(1-(o.discount||0)/100);by.set(p.name,row)}return [...by.values()].sort((a,b)=>b.qty-a.qty)}
+export function best(arr){
+  const products=new Map(ctx.s.products.map(product=>[product.id,product]));
+  const byName=new Map();
+  for(const order of arr){
+    if(order.status!=='Paid')continue;
+    const subtotal=sum(order.items,item=>item.qty*item.price);
+    const includesTax=order.total===Math.round(subtotal*(1-(order.discount||0)/100));
+    const weights=order.items.map(item=>item.qty*item.price*(includesTax?100:100+(item.tax??0)));
+    const totalWeight=sum(weights,value=>value);
+    // Round cumulative shares so the last penny always reconciles to the receipt.
+    let weight=0,allocated=0;
+    order.items.forEach((item,index)=>{
+      weight+=weights[index];
+      const cumulative=totalWeight?Math.round(order.total*(weight/totalWeight)):0;
+      const p=products.get(item.id)||item;
+      const row=byName.get(p.name)||{p,qty:0,total:0};
+      row.qty+=item.qty;
+      row.total+=cumulative-allocated;
+      allocated=cumulative;
+      byName.set(p.name,row);
+    });
+  }
+  return [...byName.values()].sort((a,b)=>b.qty-a.qty);
+}
 export function dashboard(){
  const arr=orders(),cur=dateRange(arr,ctx.days),prev=dateRange(arr,ctx.days,1),low=lowItems(),paid=o=>Number(o.status==='Paid');
- const stats=[['Total sales',money(sum(cur,net),0),'pound','#5b70ed','violet',net],['Total orders',sum(cur,paid).toLocaleString(),'bag','#279f89','mint',paid],['Net profit',money(sum(cur,margin),0),'trend','#9972d9','lilac',margin]];
+ const stats=[['Total sales',money(sum(cur,net),0),'pound','#5b70ed','violet',net],['Total orders',sum(cur,paid).toLocaleString(),'bag','#279f89','mint',paid],['Gross profit',money(sum(cur,margin),0),'trend','#9972d9','lilac',margin]];
  const grouped=stats.map(([label,value,ico,color,cls,fn])=>metric(label,value,ico,color,cls,series(arr,7,fn),sum(cur,fn),sum(prev,fn))).join('');
  return pageTitle('Business overview','A snapshot of your retail performance.',rangeSelect()+btn('Open POS','go-pos','pos','primary'))+
  `<div class="metrics">${grouped}<article class="metric low-card"><div class="metric-label"><span class="metric-icon peach">${icon('package',17)}</span>Low stock</div><div class="metric-value"><strong>${low.length}</strong><span class="stock-bars" aria-hidden="true">${[6,11,8,15,12,18,15,23,20,26,24,29].map(v=>'<i style="height:'+v+'px"></i>').join('')}</span></div><button class="stock-link" data-act="low"><span class="status-dot gold"></span>${low.length?'Items need attention':'Stock levels healthy'} ${icon('chevright',13)}</button></article></div>

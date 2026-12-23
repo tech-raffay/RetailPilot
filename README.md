@@ -70,7 +70,13 @@ A demo card can return an approval or a decline. Neither action moves money. See
 
 ## Sales reports
 
-Owners and managers can open **Reports**, select a store and choose the last 7, 30 or 90 days. **Print / Save PDF** opens the browser print dialog. Choose **Save as PDF** to save the totals and product table with the workspace, store and UTC date range. **Export CSV** downloads the product rows.
+Owners and managers can filter **Reports** by store, channel and the last 7, 30 or 90 UTC days. Paid sales, average order and gross profit compare against the preceding period of equal length. Paid sales include VAT. Gross profit subtracts VAT and the recorded cost of goods. Weekday averages include days with zero sales and the current day so far. Payment shares use paid sales. Refunded orders drop out of the original sales period.
+
+**Print / Save PDF** includes the selected filters, date range, charts and product table. **Export CSV** downloads matching product rows. The report allocates discounts, tax and rounding across items so their totals add up to the paid receipts.
+
+## Barcode labels
+
+In **Products**, search for a variant or open its details and choose **Print labels**. Select one variant and 1–100 copies. Print on A4 at 100% scale for 88 × 38 mm labels. The bundled JsBarcode Code 128 encoder uses the product barcode, falling back to its SKU. The preview flags ambiguous codes, unsupported characters and values too long for the label. Check one printed label with your scanner before a full run.
 
 ## Online pickup storefront
 

@@ -37,6 +37,8 @@ The product requirements document remains the broader scope reference. Check it 
 
 ## Current release / verification facts
 
+- Reports now compare periods, filter by sales channel and show weekday and payment breakdowns. Product rows and exports reconcile to the paid total. Products supports Code 128 label printing. The latest local run passed 31 backend and 18 browser tests. An independent decoder read all 18 jacket codes from a two-page PDF. Physical printer and scanner testing remains open.
+
 - On 23 December, direct read-only provider checks confirmed all three sandbox recurring prices, an active billing portal configuration, a paid Starter checkout and an active subscription. The connected merchant reported overdue requirements and disabled charges. The storefront sessions found were expired and unpaid. No enabled Stripe webhook endpoint ending in `/api/stripe/webhook` appeared in the endpoint list checked. Verify forwarding or a hosted destination before the next payment.
 - Meta returned OAuth 190/463 for the expired WhatsApp token. The local verify token and app secret were absent. After replacement, use Settings → Payments → Check connections, then confirm callback delivery and test one receipt with permission.
 - Owners can customize the storefront headline, HTTPS logo and colour. After the branding and diagnostics changes, 31 backend tests and 16 browser journeys passed, with 96.84% backend line coverage. Worker build passed.
@@ -63,7 +65,7 @@ The product requirements document remains the broader scope reference. Check it 
 ### Product / platform
 
 1. Prepare an isolated public demo with synthetic records and disabled external sends. Review public access and the Worker source ZIP route before publishing. Confirm the mobile case study, demo reset and checkout on the deployed URL.
-2. Verify connected Stripe storefront payment, pickup, refund, subscription lifecycle and WhatsApp delivery in authorized sandbox environments. Check daily backups, recovery drills and alerts before onboarding paying shops.
+2. The owner paused Stripe storefront testing. Use demo checkout for portfolio work. WhatsApp delivery still needs a valid token and an authorized recipient. Check daily backups, recovery drills and alerts before onboarding paying shops.
 3. Measure hosted dashboard and cart latency against the PRD, check accessibility, and add structured request IDs and monitoring. Indexed order and inventory tables are the priority if workspace documents become a bottleneck.
 4. For client customization, prioritize white-label branding and custom domains. Later options include offline queue reconciliation, forecasts and terminal support. Evaluate Redis for shared rate limits when there are multiple app instances. Existing SQL outboxes support delivery retries.
 

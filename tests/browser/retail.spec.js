@@ -14,6 +14,69 @@ test('platform directory prompts visitors to sign in and preserves their return 
   expect(new URL(action,page.url()).searchParams.get('return_to')).toBe('/platform.html');
 });
 
+test('labels preview a variant, enforce copy limits and use a missing barcode’s SKU at POS',async({page})=>{
+  await page.setViewportSize({width:375,height:812});
+  await page.request.post('/api/demo',{data:{role:'Owner'}});
+  const created=await page.request.post('/api/product',{data:{
+    name:'Label test',sku:'LABEL-007',category:'Accessories',store:'london',quantity:3,price:399,cost:100,threshold:0
+  }});
+  expect(created.ok()).toBeTruthy();
+  await page.goto('/#products');
+  await page.getByLabel('Search products, SKU or barcode').fill('LABEL-007');
+  await page.getByRole('button',{name:'Print labels'}).click();
+  await expect(page.locator('#label-product option')).toHaveCount(1);
+  await expect(page.locator('#label-preview span')).toHaveText('LABEL-007');
+  await expect(page.locator('#label-preview svg rect').first()).toBeAttached();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.getByLabel('Copies').fill('101');
+  await expect(page.getByRole('button',{name:'Print / Save PDF'})).toBeDisabled();
+  await page.getByLabel('Copies').fill('3');
+  await page.emulateMedia({media:'print'});
+  await expect(page.locator('.label-sheet .product-label')).toHaveCount(3);
+  await expect(page.locator('.label-sheet')).toBeVisible();
+  await expect(page.locator('#modal')).toBeHidden();
+  await page.emulateMedia({media:'screen'});
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.label-sheet')).toHaveCount(0);
+  await page.goto('/#pos');
+  const scan=page.getByLabel('Find a product or scan barcode');
+  await scan.fill('LABEL-007');
+  await scan.press('Enter');
+  await expect(scan).toHaveValue('');
+  await expect(page.getByRole('button',{name:'Checkout'})).toBeEnabled();
+});
+
+test('report channel filters reconcile mixed VAT, discounts, returns and CSV to paid receipts',async({page})=>{
+  await page.route('**/api/state',async route=>{
+    const response=await route.fetch();
+    if(!response.ok())return route.fulfill({response});
+    const data=await response.json();
+    const items=[data.workspace.products[0],data.workspace.products.at(-1)].map((p,i)=>({
+      id:p.id,price:100,qty:1,tax:i?0:20,cost:40
+    }));
+    const sale={date:Date.now(),store:'london',status:'Paid',method:'Card',items,discount:10,total:198,tax:18,channel:'Online store'};
+    data.workspace.orders=[sale,{...sale,status:'Refunded'},{...sale,channel:'In-store'},{...sale,date:sale.date-7*86400000}];
+    await route.fulfill({response,json:data});
+  });
+  await page.request.post('/api/demo',{data:{role:'Owner'}});
+  await page.goto('/#reports');
+  await page.getByLabel('Sales channel').selectOption('Online store');
+  await expect(page.locator('.summary-strip strong')).toHaveText(['£1.98','£1.98','£1.00']);
+  await expect(page.locator('.summary-strip small').first()).toHaveText('No change');
+  await expect(page.locator('.method-row strong')).toHaveText('£1.98');
+  await expect(page.locator('.sales-report tbody td:last-child')).toHaveText(['£1.08','£0.90']);
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export CSV'}).click();
+  const stream=await (await download).createReadStream();
+  let csv='';
+  for await(const chunk of stream)csv+=chunk.toString();
+  expect(csv).toContain('"1.08"');
+  expect(csv).toContain('"0.90"');
+  await page.getByLabel('Sales channel').selectOption('Click & collect');
+  await expect(page.getByText('No paid sales in this period')).toBeVisible();
+  await expect(page.locator('.insights')).toHaveCount(0);
+});
+
 test('sales report prints the selected store, UTC dates and matching product totals', async ({page}) => {
   await page.setViewportSize({width:375,height:812});
   await page.goto('/#reports');
