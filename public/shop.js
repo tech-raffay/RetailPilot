@@ -33,7 +33,7 @@ function catalog(){
     const variant=()=>variants.find(p=>p.id===select.value);
     const update=()=>{
       const p=variant(),img=p.image;
-      card.querySelector('.picture').innerHTML=img&&(/^(https:\/\/|\/images\/)/.test(img))?'<img loading="lazy" src="'+esc(img)+'" alt="'+esc(p.name)+'">':'<div class="no-photo">Image unavailable</div>';
+      card.querySelector('.picture').innerHTML=img&&(/^(https:\/\/|\/images\/|\/api\/product-images\/[a-f0-9-]{36}$)/.test(img))?'<img loading="lazy" src="'+esc(img)+'" alt="'+esc(p.name)+'">':'<div class="no-photo">Image unavailable</div>';
       card.querySelector('p').textContent=money(p.price)+(shop.inclusive?'':' + VAT')+' · '+(p.stock?p.stock+' available':'Sold out');
       btn.disabled=!p.stock||busy;
     };

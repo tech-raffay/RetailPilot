@@ -49,7 +49,7 @@ export function checkout(s,b,member){
   if(!['Cash','Demo card','Stripe'].includes(b.method)||b.method==='Demo card'&&!s.demo)fail('Choose an available payment method.');
   if(b.method==='Demo card'&&b.decline)fail('Test card declined. Choose another payment method.',402);
   const received=b.method==='Cash'?num(b.received??total,total,999999999):total;
-  const o={id:'ORD-'+(++s.sequence),key:b.key,date:Date.now(),store:b.store,customer:b.customer||'',operator:member.name,channel:'In-store',items,subtotal,discount,tax,total,received,method:b.method,status:b.method==='Stripe'?'Pending':'Paid'};
+  const o={id:'ORD-'+(++s.sequence),key:b.key,date:Date.now(),store:b.store,customer:b.customer||'',operator:member.name,channel:'In-store',items,subtotal,discount,tax,inclusive:s.inclusive,total,received,method:b.method,status:b.method==='Stripe'?'Pending':'Paid'};
   if(loyaltyActive)o.loyalty={earned:Math.floor(total/100),redeemed:redeem?loyaltyReward.points:0};
   if(b.emailReceipt===true&&!s.demo){
     const customer=s.customers.find(c=>c.id===o.customer);
@@ -106,7 +106,7 @@ export function change(s,action,b,m){
     if(s.products.some(p=>p!==old&&(p.sku.toLowerCase()===sku.toLowerCase()||b.barcode&&p.barcode===b.barcode)))fail('This SKU or barcode is already in use.',409);
     const p={id:old?.id||uid(),stock:old?.stock||{},name:required(b.name,'a product name'),sku,barcode:str(b.barcode),category:required(b.category,'a category'),price:num(b.price,0,99999999),cost:num(b.cost,0,99999999),tax:num(b.tax??s.vat,0,100),threshold:num(b.threshold,0,99999),size:str(b.size),color:str(b.color),photo:old?.photo||'',imageUrl:b.imageUrl&&/^https:\/\//.test(b.imageUrl)?str(b.imageUrl,1000):''};
     if(old)Object.assign(old,p);else{s.products.push(p);storeFor(s,b.store);const n=num(b.quantity||0,0,999999);if(n)movement(s,p,b.store,n,'Opening stock',m.name,'')}
-    out=p;
+    out=old||p;
   }else if(action==='customer/update'){
     const customer=s.customers.find(row=>row.id===b.id);
     if(!customer)fail('Customer not found.',404);

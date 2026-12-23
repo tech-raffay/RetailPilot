@@ -27,6 +27,41 @@ test('health reads workspace storage without disclosing records or database erro
  assert.deepEqual(broken.body,{status:'unavailable'});
 });
 
+test('photo uploads validate access and dimensions and commit with the product revision',async t=>{
+ const db=openDatabase();
+ t.after(()=>db.raw.close());
+ const env={DB:db};
+ const as=async role=>(await call('demo',{role},'','','',env)).cookie;
+ const owner=await as('Owner'),cashier=await as('Cashier');
+ const upload='data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJVAA//Z'; // 1 x 1 canvas
+ const product={name:'Scarf',sku:'PHOTO',category:'Test',price:1000,cost:250,store:'london',threshold:0,upload};
+ const save=(fields={},cookie=owner)=>call('product',{...product,...fields},cookie,'','',env);
+ assert.equal((await save({},cashier)).status,403);
+ const oversized=Buffer.from(upload.split(',')[1],'base64');
+ oversized.writeUInt16BE(961,oversized.indexOf(Buffer.from([255,192]))+7);
+ for(const invalid of ['data:image/png;base64,AA==','data:image/jpeg;base64,AA==','data:image/jpeg;base64,'+oversized.toString('base64'),upload+'a'.repeat(480000)]){
+   assert.equal((await save({upload:invalid})).status,400);
+ }
+ assert.equal((await save({imageUrl:'https://example.test/photo.jpg'})).status,400);
+ const created=await save();
+ assert.equal(created.status,200);
+ const {id,imageId}=created.body;
+ const images=()=>db.raw.prepare('SELECT id FROM product_images').all().map(row=>row.id);
+ assert.deepEqual(images(),[imageId]);
+ db.raw.exec("CREATE TRIGGER block_edit BEFORE UPDATE ON organizations BEGIN SELECT RAISE(ABORT,'failed edit'); END");
+ assert.equal((await save({id})).status,500);
+ assert.deepEqual(images(),[imageId]);
+ db.raw.exec('DROP TRIGGER block_edit');
+ const replacement=await save({id});
+ assert.equal(replacement.status,200);
+ assert.notEqual(replacement.body.imageId,imageId);
+ assert.deepEqual(images(),[replacement.body.imageId]);
+ const url=await save({id,upload:null,imageUrl:'https://example.test/scarf.jpg'});
+ assert.equal(url.status,200);
+ assert.equal(url.body.imageId,undefined);
+ assert.deepEqual(images(),[]);
+});
+
 test('POS releases a rejected Stripe checkout once and keeps ambiguous reservations',async t=>{
  const env={DB:openDatabase(),STRIPE_TEST_KEY:'sk_test_fixture',STRIPE_WEBHOOK_SECRET:'fixture'};
  t.after(()=>env.DB.raw.close());

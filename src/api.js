@@ -12,8 +12,8 @@ async function doc(db,id){return await query(db,'SELECT * FROM organizations WHE
 async function write(db,id,fn,env,removedCustomer){
   for(let i=0;i<7;i++){
     const row=await doc(db,id),s=JSON.parse(row.document),jobs=[],waJobs=[];
-    const moves=s.movements.length,orders=s.orders.length,v=fn(s,jobs,waJobs);
     const statements=[];
+    const moves=s.movements.length,orders=s.orders.length,v=fn(s,jobs,waJobs,statements,row.revision);
     if(!s.demo&&mailReady(env)){
       if(s.orders.length>orders)jobs.push(receiptMessage(s,s.orders.at(-1)));
       if(s.movements.length>moves)jobs.push(await stockMessage(db,id,s,s.movements.slice(moves)));
@@ -102,7 +102,7 @@ async function start(db,req,b,demo){
   if(demo){
     // A demo lives until UTC midnight. Sweep expired demos on the next demo launch.
     const old=(await query(db,"SELECT DISTINCT s.org_id FROM sessions s WHERE s.expires<=? AND s.principal LIKE 'demo:%' LIMIT 12",Date.now()).all()).results;
-    for(const row of old) await db.batch(['members','invites','sessions','organizations'].map(t=>query(db,'DELETE FROM '+t+' WHERE '+(t==='organizations'?'id':'org_id')+'=?',row.org_id)));
+    for(const row of old) await db.batch(['product_images','members','invites','sessions','organizations'].map(t=>query(db,'DELETE FROM '+t+' WHERE '+(t==='organizations'?'id':'org_id')+'=?',row.org_id)));
   }
   if(!demo&&!principal(req))fail('Sign in with ChatGPT to create a business workspace.',401);
   const id=uid(),person=demo?'demo:'+uid():principal(req),role=demo&&b.role==='Cashier'?'Cashier':'Owner';
@@ -137,17 +137,80 @@ function publicPickup(order){
     collected:!!order.pickup.collectedAt,processing:order.status==='Pending'&&order.paymentProcessing===true,
     ...(order.status==='Paid'?{code:order.pickup.code}:{})};
 }
+function storefrontOpen(s){
+  return s.storefront?.enabled&&!readOnlyBusiness(s)&&!isSuspended(s)&&(!s.demo||s.storefront.expires>Date.now());
+}
+async function productImage(db,member,imageId){
+  const row=await query(db,`SELECT i.org_id,i.jpeg,json_object(
+    'storefront',json_extract(o.document,'$.storefront'),'suspension',json_extract(o.document,'$.suspension'),
+    'billing',json_extract(o.document,'$.billing'),'demo',json_extract(o.document,'$.demo'),
+    'trialEnd',json_extract(o.document,'$.trialEnd'),'graceEnd',json_extract(o.document,'$.graceEnd')
+  ) AS access FROM product_images i JOIN organizations o ON o.id=i.org_id WHERE i.id=?`,imageId).first();
+  if(!row)fail('Image unavailable.',404);
+  const shop=JSON.parse(row.access);
+  if(isSuspended(shop)||(member?.org_id!==row.org_id&&!storefrontOpen(shop)))fail('Image unavailable.',404);
+  return new Response(new Uint8Array(row.jpeg),{headers:{
+    'Content-Type':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'
+  }});
+}
+function uploadedJpeg(value){
+  if(typeof value!=='string'||value.length>480000||!value.startsWith('data:image/jpeg;base64,'))fail('Choose a smaller JPEG image.');
+  let bytes;
+  try{bytes=Uint8Array.from(atob(value.slice(23)),c=>c.charCodeAt(0))}
+  catch{fail('Invalid image encoding.')}
+  if(bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)fail('Invalid JPEG image.');
+  const word=i=>bytes[i]*256+bytes[i+1];
+  // Inspect JPEG frame dimensions before accepting the browser-resized photo.
+  let frame=false;
+  for(let pos=2;pos+9<bytes.length&&bytes[pos]===255;){
+    const marker=bytes[pos+1],length=word(pos+2);
+    if(length<2||pos+2+length>=bytes.length-2)break;
+    if(marker===218){
+      if(frame&&length>=8)return bytes;
+      break;
+    }
+    if(marker===192||marker===194){
+      const width=word(pos+7),height=word(pos+5);
+      if(frame||length<11||!width||!height||width>960||height>960)fail('Invalid photo dimensions.');
+      frame=true;
+    }else if(marker!==219&&marker!==196&&marker!==221&&marker!==254&&(marker<224||marker>239)){
+      break;
+    }
+    pos+=length+2;
+  }
+  fail('Invalid JPEG frame.');
+}
+async function saveProduct(db,id,member,body,env){
+  permit(member.role,['Owner','Manager']);
+  const jpeg=body.upload==null?null:uploadedJpeg(body.upload);
+  if((jpeg&&body.imageUrl)||(body.removeImage===true&&(jpeg||body.imageUrl)))fail('Choose only one photo action.');
+  return write(db,id,(shop,jobs,waJobs,statements,revision)=>{
+    const product=change(shop,'product',body,member);
+    const guard='EXISTS (SELECT 1 FROM organizations WHERE id=? AND revision=?)';
+    if(jpeg){
+      product.photo='';
+      product.imageId=uid();
+      statements.push(query(db,`INSERT INTO product_images(id,org_id,product_id,jpeg)
+        SELECT ?,?,?,? WHERE ${guard} ON CONFLICT(org_id,product_id)
+        DO UPDATE SET jpeg=excluded.jpeg,id=excluded.id`,product.imageId,id,product.id,jpeg,id,revision));
+    }else if(body.removeImage===true||product.imageUrl){
+      product.photo='';
+      delete product.imageId;
+      statements.push(query(db,'DELETE FROM product_images WHERE org_id=? AND product_id=? AND '+guard,id,product.id,id,revision));
+    }
+    return product;
+  },env);
+}
 async function storefront(req,env,u,id,action,b){
   const db=env.DB;
   const shop=JSON.parse((await doc(db,id)).document);
-  const available=s=>s.storefront?.enabled&&!readOnlyBusiness(s)&&!isSuspended(s)&&(!s.demo||s.storefront.expires>Date.now());
   if(!action&&req.method==='GET'){
-    if(!available(shop))fail('This storefront is closed.',404);
+    if(!storefrontOpen(shop))fail('This storefront is closed.',404);
     const store=shop.stores.find(s=>s.id===shop.storefront.store);
     return json({name:shop.name,branding:shop.storefront.branding,store:{id:store.id,name:store.name,address:store.address},demo:shop.demo,
       checkoutEnabled:shop.demo||!!(stripeReady(env)&&shop.stripeAccount),inclusive:shop.inclusive,
       products:shop.products.map(p=>({id:p.id,name:p.name,sku:p.sku,size:p.size,color:p.color,category:p.category,
-        price:p.price,tax:p.tax??shop.vat,stock:p.stock[store.id]??0,image:p.photo?'/images/'+p.photo+'.webp':p.imageUrl||''}))});
+        price:p.price,tax:p.tax??shop.vat,stock:p.stock[store.id]??0,image:p.imageId?'/api/product-images/'+p.imageId:p.photo?'/images/'+p.photo+'.webp':p.imageUrl||''}))});
   }
   if(req.method!=='POST'||!['checkout','status'].includes(action))fail('Route not found.',404);
   if(typeof b.key!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(b.key))fail('Invalid checkout reference.');
@@ -161,7 +224,7 @@ async function storefront(req,env,u,id,action,b){
   if(!order){
     order=await write(db,id,s=>{
       const prior=findOrder(s);if(prior)return prior;
-      if(!available(s))fail('This storefront is closed.',404);
+      if(!storefrontOpen(s))fail('This storefront is closed.',404);
       if(s.storefront.store!==b.store)fail('Pickup location changed. Reload the catalog.',409);
       if(!s.demo&&!(stripeReady(env)&&s.stripeAccount))fail('Online payment is unavailable.',503);
       if(s.orders.some(o=>o.key===key))fail('Checkout reference unavailable.',409);
@@ -268,6 +331,8 @@ export async function api(req,env){
   if(req.method==='POST'&&path==='demo')return await start(db,req,b,true);
   if(req.method==='POST'&&path==='onboard')return await start(db,req,b,false);
   let m=await session(req,db);
+  const imageRoute=path.match(/^product-images\/([a-f0-9-]{36})$/);
+  if(imageRoute&&req.method==='GET')return await productImage(db,m,imageRoute[1]);
   if(path==='identity')return json({localSignOut:env.LOCAL_AUTH===true&&!!principal(req),signedIn:!!principal(req),email:mail(req),workspaces:principal(req)?(await query(db,'SELECT m.org_id,json_extract(o.document,\'$.name\') as name,json_extract(o.document,\'$.suspension.at\') IS NOT NULL AS suspended FROM members m JOIN organizations o ON m.org_id=o.id WHERE principal=?',principal(req)).all()).results.map(w=>({...w,suspended:!!w.suspended})):[]});
   if(path==='switch'&&req.method==='POST'){
     const member=await query(db,'SELECT * FROM members WHERE org_id=? AND principal=?',String(b.org),principal(req)||'').first()||fail('Workspace not found.',404);
@@ -354,6 +419,7 @@ export async function api(req,env){
   if(path==='checkout'&&b.emailReceipt===true&&!mailReady(env)&&!current.orders.some(o=>o.key===b.key))fail('Email receipts are unavailable. Clear the receipt option to continue.',503);
   if(path==='checkout'&&b.whatsappReceipt===true&&!whatsappReady(env)&&!current.orders.some(o=>o.key===b.key))fail('WhatsApp receipts are unavailable. Clear the receipt option to continue.',503);
   if(readOnlyBusiness(current)&&!['stripe/billing','stripe/portal'].includes(path))fail('Your workspace is read-only. Update billing to continue.',403);
+  if(path==='product')return json(await saveProduct(db,id,m,b,env));
   if(path==='products/import/preview'||path==='products/import'){
     permit(m.role,['Owner','Manager']);
     if(typeof b.csv!=='string'||b.csv.length>262144||typeof b.store!=='string')fail('Choose a store and a CSV file up to 256 KiB.');

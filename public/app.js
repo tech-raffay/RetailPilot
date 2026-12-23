@@ -74,6 +74,10 @@ async function act(action,id=''){
  if(action==='cartAdd')return add(id);
  if(action==='cartMinus'){if(--ctx.cart[id]<=0)delete ctx.cart[id];ctx.cartKey=crypto.randomUUID();return bodyOnly()}
  if(action==='addFromProduct'){go('pos');return add(id)}
+ if(action==='invoice'){
+   const {openInvoice}=await import('./invoice.js');
+   return openInvoice(id);
+ }
  if(action==='barcodeLabels'&&!cashRole()){
    const {openLabels}=await import('./labels.js');
    return openLabels(id);
@@ -151,7 +155,13 @@ document.addEventListener('submit',async e=>{const f=e.target.closest('form[data
    await refresh('Stock transferred.');
    return;
  }
- if(action==='product'){b.price=Math.round(Number(b.price)*100);b.cost=Math.round(Number(b.cost)*100)}
+ if(action==='product'){
+   b.price=Math.round(Number(b.price)*100);
+   b.cost=Math.round(Number(b.cost)*100);
+   b.removeImage=b.removeImage==='on';
+   if(f.photoUpload)b.upload=await f.photoUpload;
+   if(!f.isConnected)return;
+ }
  if(action==='invite'){const r=await api(action,b);modal(r.sent?'Invitation emailed':r.queued?'Invitation email queued':'Invitation ready','<p>Share this link with '+esc(b.email)+'.</p><input class="full" readonly value="'+esc(r.link)+'" aria-label="Invitation link">');return}
  const r=await api(action,b);if(action==='onboard'||action==='join'){await load();resetCart();ctx.store='all';go('overview');notify('Workspace ready.');return}
  close();await refresh(action==='refund'?'Return recorded.':'Changes saved.');if(action==='refund')orderDetail(r.id)

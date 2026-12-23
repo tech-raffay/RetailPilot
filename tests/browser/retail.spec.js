@@ -14,6 +14,51 @@ test('platform directory prompts visitors to sign in and preserves their return 
   expect(new URL(action,page.url()).searchParams.get('return_to')).toBe('/platform.html');
 });
 
+test('a variant photo survives edits and follows storefront visibility and removal',async({page,request})=>{
+  await page.goto('/#products');
+  await page.getByLabel('Search products, SKU or barcode').fill('JKT-001');
+  const row=page.getByRole('row').filter({hasText:'JKT-001'});
+  async function edit(){
+    await row.click();
+    await page.getByRole('button',{name:'Edit product'}).click();
+  }
+  async function save(){
+    await page.getByRole('button',{name:'Save product'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+  await edit();
+  const file=page.locator('input[type=file]');
+  await file.setInputFiles({name:'invalid.jpg',mimeType:'image/jpeg',buffer:Buffer.from('broken')});
+  await expect(page.getByRole('alert')).toContainText('Unable to read');
+  await file.setInputFiles('public/images/oxford-shirt.webp');
+  await expect(page.getByAltText('Selected product photo')).toBeVisible();
+  await save();
+  const image=row.locator('img');
+  await expect(image).toHaveAttribute('src',/^\/api\/product-images\//);
+  const path=await image.getAttribute('src');
+  await expect.poll(()=>image.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+  expect((await request.get(path)).status()).toBe(404);
+  await request.post('/api/demo',{data:{role:'Owner'}});
+  expect((await request.get(path)).status()).toBe(404);
+  await edit();
+  await page.getByLabel('Low-stock threshold').fill('7');
+  await save();
+  await expect(image).toHaveAttribute('src',path);
+  const {workspace}=await (await page.request.get('/api/state')).json();
+  const toggle=enabled=>page.request.post('/api/storefront/settings',{data:{enabled,store:'london'}});
+  await toggle(true);
+  expect((await request.get(path)).headers()['content-type']).toBe('image/jpeg');
+  const shop=await (await request.get('/api/shop/'+new URL(workspace.storefrontUrl,page.url()).searchParams.get('shop'))).json();
+  expect(shop.products.find(p=>p.sku==='JKT-001').image).toBe(path);
+  await toggle(false);
+  expect((await request.get(path)).status()).toBe(404);
+  await edit();
+  await page.getByLabel('Remove photo').check();
+  await save();
+  expect((await page.request.get(path)).status()).toBe(404);
+  await expect(row.locator('img')).toHaveCount(0);
+});
+
 test('labels preview a variant, enforce copy limits and use a missing barcode’s SKU at POS',async({page})=>{
   await page.setViewportSize({width:375,height:812});
   await page.request.post('/api/demo',{data:{role:'Owner'}});
@@ -356,6 +401,33 @@ test('owner downloads a customer profile from the customer list', async ({ page 
   expect(report.purchases.length).toBeGreaterThan(0);
 });
 
+test('mobile invoices use current branding and preserve the sale amounts after VAT settings change',async({page})=>{
+  await page.setViewportSize({width:375,height:812});
+  const post=async(path,data)=>{
+    const response=await page.request.post('/api/'+path,{data});
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  await post('demo',{role:'Owner'});
+  const settings={name:'Northline Outfitters',vat:20,inclusive:false};
+  await post('settings',settings);
+  const sale=await post('checkout',{key:crypto.randomUUID(),method:'Cash',store:'london',
+    items:[{id:'JKT-001',qty:2}],received:20000,discount:10});
+  await post('settings',{...settings,inclusive:true});
+  const logo='https://example.test/brand.svg';
+  await page.route(logo,route=>route.fulfill({path:'public/mark.svg',contentType:'image/svg+xml'}));
+  await post('storefront/settings',{enabled:false,store:'london',theme:'berry',logo});
+  await page.goto('/#orders');
+  await page.getByLabel('Search order or customer').fill(sale.id);
+  await page.getByRole('row').filter({hasText:sale.id}).click();
+  await page.getByRole('button',{name:'Invoice',exact:true}).click();
+  await expect(page.locator('.invoice')).toHaveAttribute('data-theme','berry');
+  await expect.poll(()=>page.locator('.invoice img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('.invoice dt')).toHaveText(['Subtotal','Discount (10%)','VAT','Total','Balance due']);
+  await expect(page.locator('.invoice dd')).toHaveText(['£119.98','-£12.00','£21.60','£129.58','£0.00']);
+  expect(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+});
+
 test('London jacket sale produces a receipt and the return restores inventory', async ({ page }) => {
   await page.setViewportSize({width: 375, height: 812});
   await page.goto('/welcome.html');
@@ -384,6 +456,14 @@ test('London jacket sale produces a receipt and the return restores inventory', 
   const orderNumber = (await title.innerText()).replace('Order #', '');
   await expect(receipt.getByText('Paid', { exact: true })).toBeVisible();
   await expect(receipt.locator('dd.total')).toHaveText('£119.98');
+  await receipt.getByRole('button',{name:'Invoice'}).click();
+  await expect(page.locator('.invoice')).toContainText(orderNumber);
+  await expect(page.locator('.invoice')).toContainText('Northline Outfitters');
+  await expect(page.locator('.invoice-end')).toContainText('VAT included');
+  await expect(page.locator('.invoice-end')).toContainText('£119.98');
+  const invoice=await page.pdf({preferCSSPageSize:true});
+  expect(invoice.subarray(0,5).toString()).toBe('%PDF-');
+  await receipt.getByRole('button',{name:'Back to receipt'}).click();
   await receipt.getByRole('button', { name: 'Close' }).click();
 
   async function checkInventory(quantity, status) {
@@ -404,6 +484,9 @@ test('London jacket sale produces a receipt and the return restores inventory', 
   await expect(page.getByLabel('Return items to available stock')).toBeChecked();
   await page.getByRole('button', { name: 'Confirm return' }).click();
   await expect(receipt.getByText('Refunded', { exact: true })).toBeVisible();
+  await receipt.getByRole('button',{name:'Invoice'}).click();
+  await expect(page.locator('.invoice-end')).toContainText('-£119.98');
+  await expect(page.locator('.invoice-end')).toContainText('Full refund issued');
   await receipt.getByRole('button', { name: 'Close' }).click();
   await page.reload();
   await checkInventory('10', 'In stock');

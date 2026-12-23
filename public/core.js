@@ -16,7 +16,7 @@ export const dateRange=(arr,days,prior=0)=>{const end=startDay()+86400000-prior*
 export const sum=(arr,fn)=>arr.reduce((a,b)=>a+fn(b),0);
 export const net=o=>o.status==='Paid'?o.total:0;
 export const margin=o=>o.status==='Paid'?o.total-o.tax-sum(o.items,i=>i.qty*i.cost):0;
-export function photo(p,cls='thumb'){const url=p.photo?'/images/'+p.photo+'.webp':p.imageUrl;return url?`<img class="${cls}" src="${esc(url)}" alt="${esc(p.name)}" loading="lazy">`:`<span class="${cls} placeholder">${icon('bag',22)}</span>`}
+export function photo(p,cls='thumb'){const url=p.imageId?'/api/product-images/'+p.imageId:p.photo?'/images/'+p.photo+'.webp':p.imageUrl;return url?`<img class="${cls}" src="${esc(url)}" alt="${esc(p.name)}" loading="lazy">`:`<span class="${cls} placeholder">${icon('bag',22)}</span>`}
 export const btn=(label,action,i='',kind='secondary',attrs='')=>`<button class="btn ${kind}" data-act="${action}" ${attrs}>${i?icon(i,16):''}${label}</button>`;
 export const opt=(val,label,active)=>`<option value="${esc(val)}" ${String(val)===String(active)?'selected':''}>${esc(label)}</option>`;
 export const select=(id,options,active,label)=>`<select aria-label="${esc(label)}" data-select="${id}">${options.map(x=>opt(x[0],x[1],active)).join('')}</select>`;

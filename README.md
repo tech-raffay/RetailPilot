@@ -74,6 +74,16 @@ Owners and managers can filter **Reports** by store, channel and the last 7, 30 
 
 **Print / Save PDF** includes the selected filters, date range, charts and product table. **Export CSV** downloads matching product rows. The report allocates discounts, tax and rounding across items so their totals add up to the paid receipts.
 
+## Product photos
+
+In **Products → Add product** or **Edit product**, owners and managers can upload one JPEG, PNG or WebP per variant (up to 8 MB), enter an HTTPS image URL or remove the photo. The browser scales uploads to at most 960 pixels on the longest side and saves a compressed JPEG. Staff can view uploaded photos in their workspace. Opening the storefront makes its catalog photos public until the shop closes. External image URLs follow their host's access rules.
+
+Local SQLite creates the photo table on startup. For a hosted upgrade, apply `drizzle/0004_product_images.sql` to D1 before switching to the new Worker. Include `product_images` in database backups.
+
+## Printable invoices
+
+Open a paid or refunded order in **Orders → Invoice → Print / Save PDF**. Choose **Save as PDF** in the browser print dialog for an A4 copy. The invoice uses the current business name, logo and colour from Settings, plus the order's recorded prices, discount, VAT and refund status. You can save branding in **Settings → Edit storefront** while the shop is closed.
+
 ## Barcode labels
 
 In **Products**, search for a variant or open its details and choose **Print labels**. Select one variant and 1–100 copies. Print on A4 at 100% scale for 88 × 38 mm labels. The bundled JsBarcode Code 128 encoder uses the product barcode, falling back to its SKU. The preview flags ambiguous codes, unsupported characters and values too long for the label. Check one printed label with your scanner before a full run.
