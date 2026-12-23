@@ -33,6 +33,11 @@ async function act(action,id=''){
    const rows=counts.map(r=>'<div class="item-line"><span>'+esc(kinds[r.kind])+' · '+esc(statuses[r.status])+'</span><b>'+r.count+'</b></div>').join('');
    return modal('Email delivery','<p>'+(configured?'Resend configured.':'Set RESEND_API_KEY and RETAILPILOT_FROM_EMAIL on the server to enable email.')+'</p>'+(rows||'<p>No email activity yet.</p>'));
  }
+ if(action==='merchantSetup'){
+   const link=await api('stripe/onboarding',{});
+   location.assign(link.url);
+   return;
+ }
  if(action==='checkConnections'){
    modal('Connections','<p id="connection-check" role="status">Checking Stripe and WhatsApp…</p>');
    const result=document.getElementById('connection-check');
@@ -150,7 +155,7 @@ document.addEventListener('submit',async e=>{const f=e.target.closest('form[data
    f.querySelector('.form-error').textContent=err.message;
  }finally{busy=false;button.disabled=false}});
 window.addEventListener('popstate',()=>{if(ctx.s){const id=location.hash.slice(1);resetPage(links.some(r=>r[0]===id)&&allowed(id)?id:cashRole()?'pos':'overview');render()}});
-async function boot(){try{try{await load()}catch(e){const suspended=e.code==='workspace_suspended';if(e.status!==401&&!suspended)throw e;const who=await api('identity');const open=who.workspaces.find(w=>!w.suspended);if(open)await api('switch',{org:open.org_id});else if(who.workspaces.length)throw suspended?e:new Error('Your workspaces are suspended. Contact RetailPilot support to restore access.');else await api('demo',{role:'Owner'});await load()}const target=location.hash.slice(1);resetPage(links.some(r=>r[0]===target)&&allowed(target)?target:cashRole()?'pos':'overview');render();const params=new URLSearchParams(location.search);if(params.has('new'))await showForm('onboardForm');if(params.has('invite')){const token=params.get('invite');modal('Accept team invitation',ctx.signedIn?form('join',field('Your name','name')+'<input type="hidden" name="token" value="'+esc(token)+'">','Join workspace'):'<a class="btn primary" target="_top" href="/signin-with-chatgpt?return_to='+encodeURIComponent(location.pathname+location.search)+'">Sign in to accept</a>')}}
+async function boot(){try{try{await load()}catch(e){const suspended=e.code==='workspace_suspended';if(e.status!==401&&!suspended)throw e;const who=await api('identity');const open=who.workspaces.find(w=>!w.suspended);if(open)await api('switch',{org:open.org_id});else if(who.workspaces.length)throw suspended?e:new Error('Your workspaces are suspended. Contact RetailPilot support to restore access.');else await api('demo',{role:'Owner'});await load()}const target=location.hash.slice(1);resetPage(links.some(r=>r[0]===target)&&allowed(target)?target:cashRole()?'pos':'overview');render();const params=new URLSearchParams(location.search);if(params.get('onboarding')==='expired')notify('Stripe link expired. Select Continue Stripe setup for a fresh link.');if(params.has('new'))await showForm('onboardForm');if(params.has('invite')){const token=params.get('invite');modal('Accept team invitation',ctx.signedIn?form('join',field('Your name','name')+'<input type="hidden" name="token" value="'+esc(token)+'">','Join workspace'):'<a class="btn primary" target="_top" href="/signin-with-chatgpt?return_to='+encodeURIComponent(location.pathname+location.search)+'">Sign in to accept</a>')}}
  catch(e){app.innerHTML='<div class="startup"><img src="/mark.svg" width="42" alt=""><b>RetailPilot</b><p>'+esc(e.message)+'</p><button class="btn primary" id="retry">Retry connection</button></div>';document.querySelector('#retry').onclick=boot}}
 window.addEventListener('storage',event=>{if(event.key==='retailpilot-signout')location.replace('/local/signin')});
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()});

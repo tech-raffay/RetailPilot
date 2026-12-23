@@ -404,6 +404,17 @@ export async function api(req,env){
     if(order.status!=='Pending'||order.method!=='Stripe')fail('This order is not awaiting payment.');
     const session=await retailCheckoutUrl(env,u.origin,id,order,current.stripeAccount);return json({url:session.url});
   }
+  if(path==='stripe/onboarding'){
+    permit(m.role,['Owner']);
+    const account=current.stripeAccount;
+    if(current.demo||!account||!env.STRIPE_ACCOUNTS?.split(',').includes(id+'='+account)){
+      fail('Connect the assigned sandbox merchant first.',403);
+    }
+    const link=await stripe(env,'account_links',{
+      account,type:'account_onboarding',return_url:u.origin+'/#settings',refresh_url:u.origin+'/?onboarding=expired#settings'
+    });
+    return json({url:link.url});
+  }
   if(path==='stripe/account'){
     permit(m.role,['Owner']);if(current.demo||!/^acct_[A-Za-z0-9]+$/.test(b.account))fail('Enter a connected test account.');
     if(!env.STRIPE_ACCOUNTS||!env.STRIPE_ACCOUNTS.split(',').includes(id+'='+b.account))fail('This merchant account must first be assigned to this workspace on the server.',403);
