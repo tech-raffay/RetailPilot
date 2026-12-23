@@ -39,7 +39,9 @@ The product requirements document remains the broader scope reference. Check it 
 
 - On 23 December the local suite passed 30 backend tests and 16 Chromium journeys. Node 24 reported 97.45% line and 84.02% branch coverage across src/*.js. The Worker built successfully. The local stock check reported zero alerts across two business workspaces with a single variant between them.
 - The POS now releases stock after a definitive first Stripe session rejection. Ambiguous retries retain reservations. Billing handles delayed successful Checkout payments. These scenarios use provider fixtures.
-- Docker Compose, a database readiness endpoint and a container replacement check in GitHub Actions were added. Docker was unavailable locally. Confirm the container job in Actions before claiming Docker verification.
+- The [Docker job for 1c4fda9](https://github.com/tech-raffay/RetailPilot/actions/runs/51365133877) passed on GitHub Actions. It built the image, waited for database readiness, created a demo and reopened it after replacing the container. Docker was unavailable on the local Windows machine.
+- The bundled Worker ran against a temporary SQLite fixture. Selling two London jackets reduced stock from 10 to 8. A checked backup reopened at 8 and a refund restored 10. Hosted D1 recovery remains unverified.
+- Five local Chromium samples with the in-memory demo and fallback fonts measured 28–586 ms from navigation to the dashboard heading and 64–97 ms for Add one through two animation frames. Recheck on a deployed instance under realistic load.
 - WhatsApp integration landed in 0e19abb and still needs a real Meta delivery check with a consenting recipient.
 - WhatsApp UI was smoke tested with Playwright against an isolated temporary database on port 4177: Settings → WhatsApp delivery status modal, saving alert phone, POS checkout WhatsApp receipt checkbox, and queued receipt count update.
 - Workspace suspension/reactivation was added on 6 December 2026 in `1d8faa9`.
@@ -58,7 +60,7 @@ The product requirements document remains the broader scope reference. Check it 
 
 1. Prepare an isolated public demo with synthetic records and disabled external sends. Review public access and the Worker source ZIP route before publishing. Confirm the mobile case study, demo reset and checkout on the deployed URL.
 2. Verify connected Stripe storefront payment, pickup, refund, subscription lifecycle and WhatsApp delivery in authorized sandbox environments. Check daily backups, recovery drills and alerts before onboarding paying shops.
-3. Measure dashboard and cart latency against the PRD, check accessibility, and add structured request IDs and monitoring. Indexed order and inventory tables are the priority if workspace documents become a bottleneck.
+3. Measure hosted dashboard and cart latency against the PRD, check accessibility, and add structured request IDs and monitoring. Indexed order and inventory tables are the priority if workspace documents become a bottleneck.
 4. For client customization, prioritize white-label branding and custom domains. Later options include offline queue reconciliation, forecasts and terminal support. Evaluate Redis for shared rate limits when there are multiple app instances. Existing SQL outboxes support delivery retries.
 
 ### User supplied provider configuration
