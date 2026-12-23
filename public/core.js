@@ -38,9 +38,11 @@ export function table(cols,rows,blank='No records found'){return rows.length?`<d
 export function pager(total){const n=Math.ceil(total/20);return n>1?`<div class="pager">${total} results <span>${btn('Previous','prev','','quiet',ctx.pageNo===0?'disabled':'')} ${ctx.pageNo+1} / ${n} ${btn('Next','next','','quiet',ctx.pageNo>=n-1?'disabled':'')}</span></div>`:''}
 export const slice=rows=>rows.slice(ctx.pageNo*20,ctx.pageNo*20+20);
 export const searchInput=label=>`<label class="searchfield">${icon('search',17)}<input id="filterSearch" value="${esc(ctx.q)}" aria-label="${label}" placeholder="${label}"></label>`;
-export async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw Object.assign(new Error(v.error||'Request failed'),{status:r.status,code:v.code});return v}
-export async function load(){
+export async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data),signal:data?.register?AbortSignal.timeout(15000):undefined});const v=await r.json();if(!r.ok)throw Object.assign(new Error(v.error||'Request failed'),{status:r.status,code:v.code});return v}
+export async function load(expectedScope){
  const r=await api('state');
+ if(expectedScope&&expectedScope!==r.register?.scope)throw new Error('Reopen the original workspace to refresh the register.');
+ ctx.register=r.register;
  Object.assign(ctx,{s:r.workspace,platformAdmin:r.platformAdmin,member:r.member,members:r.members,cardEnabled:r.cardEnabled,localAuth:r.localAuth,emailEnabled:r.emailEnabled,whatsappEnabled:r.whatsappEnabled,billingEnabled:r.billingEnabled,signedIn:r.signedIn});
  if(ctx.store!=='all'&&!ctx.s.stores.some(s=>s.id===ctx.store))ctx.store='all';
  const customer=ctx.s.customers.find(c=>c.id===ctx.customer);

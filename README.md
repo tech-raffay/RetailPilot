@@ -68,6 +68,16 @@ npm run test:e2e
 
 A demo card can return an approval or a decline. Neither action moves money. Seeded historical card orders represent sample transactions. Refunds are full-order refunds.
 
+## Offline cash checkout
+
+Open **Point of sale** while connected, on HTTPS or localhost in a browser supporting Web Locks and local storage. During a connection outage keep the tab open, select **Walk-in customer** and use **Cash**. Card payments, loyalty and customer receipts need a connection. You can print a provisional receipt and use its `CASH-` reference to find the final order after sync.
+
+The register saves each eligible sale before sending it. The local stock estimate subtracts pending units. Other devices can still sell those units. Keep this browser profile and its site data until the **Cash queue** clears. A page reload needs connectivity to reopen the workspace. Reopen the same workspace with the same staff account to resume sync. Demo sessions expire at UTC midnight, so finish demo sales before then.
+
+Reconnection and opening the workspace trigger sync. The app retries unconfirmed requests every 30 seconds while open and online. A confirmed sale enters reports at server posting time. If stock, prices or VAT changed, check **Cash queue** for the reason. Resolve the discrepancy and choose **Retry sync**. Use **Resolve manually** only after separately reconciling cash and stock. Removing the rejected local copy does not refund money or change the server.
+
+To try it with sample stock, open the demo POS, set the browser network to Offline and sell one London `JKT-001` for £59.99 cash. Check the provisional receipt and the estimate of 9 units. Restore the connection and look up the reference in **Orders**.
+
 ## Sales reports
 
 Owners and managers can filter **Reports** by store, channel and the last 7, 30 or 90 UTC days. Paid sales, average order and gross profit compare against the preceding period of equal length. Paid sales include VAT. Gross profit subtracts VAT and the recorded cost of goods. Weekday averages include days with zero sales and the current day so far. Payment shares use paid sales. Refunded orders drop out of the original sales period.

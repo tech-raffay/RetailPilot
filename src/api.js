@@ -123,6 +123,40 @@ async function retailCheckoutUrl(env,origin,id,order,account){
 function readOnlyBusiness(s){
   return !s.demo&&((s.billing==='trial'&&s.trialEnd<Date.now())||(['past_due','canceled','unpaid'].includes(s.billing)&&s.graceEnd<Date.now()));
 }
+// Bind browser queues to both the workspace and the signed-in staff member.
+const registerScope=m=>hash(JSON.stringify([m.org_id,m.principal]));
+function registerSale(s,b,m){
+  if(isSuspended(s)||readOnlyBusiness(s))fail('This workspace cannot record sales.',403);
+  if(b.method!=='Cash'||b.customer||b.redeemReward||b.emailReceipt||b.whatsappReceipt){
+    fail('Offline checkout supports walk-in cash sales only.');
+  }
+  const quote=b.register;
+  if(typeof b.key!=='string'||!(/^[0-9a-f-]{36}$/i.test(b.key))||
+     !Array.isArray(b.items)||!Number.isSafeInteger(quote.capturedAt)||quote.capturedAt<=0){
+    fail('Invalid register sale.');
+  }
+  // Compare inside each revision attempt. A failed comparison discards the
+  // draft, including stock movements. A replay uses the original order values.
+  const existing=s.orders.find(o=>o.key===b.key);
+  const changed='Prices, tax or sale details changed. Check the cash collected before retrying.';
+  if(!existing){
+    // A price increase can also make the original cash tender insufficient.
+    // Explain the price change before the ordinary tender check runs.
+    if(b.items.length>100||quote.inclusive!==s.inclusive||b.items.some(line=>{
+      const product=s.products.find(p=>p.id===line?.id);
+      return !product||product.sku!==line.sku||product.price!==line.price||(product.tax??s.vat)!==line.tax;
+    }))fail(changed,409);
+  }
+  const sale=existing||change(s,'checkout',b,m);
+  if(sale.method!=='Cash'||sale.customer||sale.store!==b.store||sale.received!==b.received||
+    sale.discount!==b.discount||sale.tax!==quote.tax||sale.total!==quote.total||
+    sale.inclusive!==quote.inclusive||sale.items.length!==b.items.length||
+    sale.items.some((line,i)=>['id','sku','qty','price','tax'].some(k=>line[k]!==b.items[i]?.[k]))){
+    fail(changed,409);
+  }
+  if(!existing)sale.registeredAt=quote.capturedAt;
+  return {id:sale.id,key:sale.key,status:sale.status,total:sale.total};
+}
 function cancelReservation(s,order,reason){
   if(order.status!=='Pending')return;
   order.status='Cancelled';
@@ -397,6 +431,7 @@ export async function api(req,env){
   }
   if(path==='state'&&req.method==='GET'){
     const s=JSON.parse((await doc(db,id)).document);
+    const register={scope:await registerScope(m),readOnly:readOnlyBusiness(s)};
     s.loyaltyEnabled=s.loyaltyEnabled??s.demo;
     if(m.role==='Owner')s.storefrontUrl='/shop.html?shop='+id;
     s.loyaltyReward=loyaltyReward;
@@ -411,7 +446,7 @@ export async function api(req,env){
     }
     if(m.role==='Cashier'){s.orders=s.orders.filter(o=>Date.now()-o.date<86400000*30);s.products=s.products.map(({cost,...p})=>p);s.orders.forEach(o=>o.items.forEach(i=>{delete i.cost}));s.movements=[];s.suppliers=[];s.purchaseOrders=[];delete s.stripeCustomer;delete s.subscription;delete s.plan;delete s.billing}
     delete s.events;delete s.audit;delete s.catalogImports;
-    return json({workspace:s,platformAdmin:isPlatformAdmin(principal(req),env),member:{name:m.name,email:m.email,role:m.role},members:m.role==='Owner'?await members(db,id):[],cardEnabled:!!(stripeReady(env)&&s.stripeAccount),localAuth:env.LOCAL_AUTH===true,emailEnabled:mailReady(env)&&!s.demo,whatsappEnabled:whatsappReady(env)&&!s.demo,billingEnabled:stripeReady(env),signedIn:!!principal(req)});
+    return json({workspace:s,register,platformAdmin:isPlatformAdmin(principal(req),env),member:{name:m.name,email:m.email,role:m.role},members:m.role==='Owner'?await members(db,id):[],cardEnabled:!!(stripeReady(env)&&s.stripeAccount),localAuth:env.LOCAL_AUTH===true,emailEnabled:mailReady(env)&&!s.demo,whatsappEnabled:whatsappReady(env)&&!s.demo,billingEnabled:stripeReady(env),signedIn:!!principal(req)});
   }
   if(req.method!=='POST')fail('Route not found.',404);
   if(path==='logout'){const t=(req.headers.get('Cookie')||'').match(/rp_session=([a-f0-9-]+)/)?.[1];if(t)await query(db,'DELETE FROM sessions WHERE token=?',await hash(t)).run();return json({ok:true},200,{'Set-Cookie':'rp_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'})}
@@ -419,6 +454,10 @@ export async function api(req,env){
   if(path==='checkout'&&b.emailReceipt===true&&!mailReady(env)&&!current.orders.some(o=>o.key===b.key))fail('Email receipts are unavailable. Clear the receipt option to continue.',503);
   if(path==='checkout'&&b.whatsappReceipt===true&&!whatsappReady(env)&&!current.orders.some(o=>o.key===b.key))fail('WhatsApp receipts are unavailable. Clear the receipt option to continue.',503);
   if(readOnlyBusiness(current)&&!['stripe/billing','stripe/portal'].includes(path))fail('Your workspace is read-only. Update billing to continue.',403);
+  if(path==='checkout'&&b.register!==undefined){
+    if(b.register?.scope!==await registerScope(m))fail('Sign back in to the original workspace and staff account to sync.',403);
+    return json(await write(db,id,s=>registerSale(s,b,m),env));
+  }
   if(path==='product')return json(await saveProduct(db,id,m,b,env));
   if(path==='products/import/preview'||path==='products/import'){
     permit(m.role,['Owner','Manager']);

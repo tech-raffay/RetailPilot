@@ -673,6 +673,30 @@ test('customer download is owner-only, tenant-scoped and limited to the requeste
  assert.equal((await call(path,undefined,await demo('Cashier'))).status,403);
  assert.equal((await call(path)).status,401);
 });
+test('queued cash is scoped, repriced on the server and retried once after a lost response',async()=>{
+ const c=await demo('Cashier'),other=await demo();
+ const state=async()=> (await call('state',undefined,c)).body;
+ const {register}=await state();
+ const sale={...cart(crypto.randomUUID(),1),discount:0,received:6000,
+   register:{scope:register.scope,capturedAt:Date.now(),total:5999,tax:1000,inclusive:true},
+   items:[{id:'JKT-001',sku:'JKT-001',qty:1,price:5999,tax:20}]};
+ const submit=(extra={},cookie=c)=>call('checkout',{...sale,...extra},cookie);
+ assert.equal((await submit({},other)).status,403);
+ assert.equal((await submit({method:'Demo card'})).status,400);
+ assert.equal((await submit({customer:'c0'})).status,400);
+ assert.equal((await submit({register:{...sale.register,scope:'other'}})).status,403);
+ assert.equal((await submit({register:{...sale.register,total:4999}})).status,409);
+ assert.equal((await submit({items:[{...sale.items[0],price:4999}]})).status,409);
+ assert.equal((await state()).workspace.products[0].stock.london,10);
+ const [first,retry]=await Promise.all([submit(),submit()]);
+ assert.equal(first.status,200);
+ assert.deepEqual(first.body,retry.body);
+ assert.equal((await submit({received:7000})).status,409);
+ const shop=(await state()).workspace;
+ assert.equal(shop.products[0].stock.london,9);
+ assert.equal(shop.orders.filter(o=>o.key===sale.key).length,1);
+});
+
 test('cash sale, VAT-inclusive receipt, refund, restock, and duplicate submissions',async()=>{
  const c=await demo(),before=(await call('state',undefined,c)).body.workspace;
  const r=await call('checkout',cart('sale-1'),c);assert.equal(r.status,200);assert.equal(r.body.total,11998);assert.equal(r.body.tax,2000);assert.equal(r.body.received-r.body.total,188002);

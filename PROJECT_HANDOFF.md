@@ -37,6 +37,11 @@ The product requirements document remains the broader scope reference. Check it 
 
 ## Current release / verification facts
 
+- The offline register release passed 33 backend tests and 25 Chromium journeys with 94.63% backend line coverage. Tests include multiple offline sales, lost responses, workspace changes, insufficient stock and price conflicts with manual retry. Worker build passed. Hosted deployment is unverified.
+
+- The open register can queue walk-in cash sales during outages. See `public/offline.js`, `registerSale` in `src/api.js` and `tests/browser/offline.spec.js`. Local storage is scoped by workspace and staff account, with Web Locks for concurrent tabs. The server revalidates stock, line prices, VAT and totals, then deduplicates by checkout key. Search Orders with a provisional cash reference. Server posting time drives reports. The original device time is stored as `registeredAt`.
+- The authenticated app still needs a connection to start or reload. Clearing browser data loses unconfirmed local sales. Cash queue entries include product and tender details. Customer profiles, card payments, loyalty and digital receipt requests require connectivity. Test demo sync before its session expires.
+
 - Owners and managers can upload a photo per variant. The browser resizes it in `public/product-photo.js`. The API stores JPEG bytes separately and updates the product reference in the same database batch. Apply `drizzle/0004_product_images.sql` before hosting this Worker. Local SQLite applies it automatically.
 - Paid and refunded orders support branded A4 invoices through the browser print dialog in `public/invoice.js`. Branding comes from current storefront settings. New checkouts record VAT mode and older orders infer it from their totals. Local verification passed 32 backend tests and 20 Chromium journeys. A separate 56-line print check preserved the last item and totals across four pages.
 - Reports now compare periods, filter by sales channel and show weekday and payment breakdowns. Product rows and exports reconcile to the paid total. Products supports Code 128 label printing. An independent decoder read all 18 jacket codes from a two-page PDF. Physical printer and scanner testing remains open.
@@ -69,7 +74,7 @@ The product requirements document remains the broader scope reference. Check it 
 1. Prepare an isolated public demo with synthetic records and disabled external sends. Review public access and the Worker source ZIP route before publishing. Confirm the mobile case study, demo reset and checkout on the deployed URL.
 2. The owner paused Stripe storefront testing. Use demo checkout for portfolio work. WhatsApp delivery still needs a valid token and an authorized recipient. Check daily backups, recovery drills and alerts before onboarding paying shops.
 3. Measure hosted dashboard and cart latency against the PRD, check accessibility, and add structured request IDs and monitoring. Indexed order and inventory tables are the priority if workspace documents become a bottleneck.
-4. For client customization, prioritize white-label branding and custom domains. Later options include offline queue reconciliation, forecasts and terminal support. Evaluate Redis for shared rate limits when there are multiple app instances. Existing SQL outboxes support delivery retries.
+4. For client customization, prioritize white-label branding and custom domains. Later options include stock forecasts, offline startup on trusted devices and terminal support. Evaluate Redis for shared rate limits when there are multiple app instances. Existing SQL outboxes support delivery retries.
 
 ### User supplied provider configuration
 
@@ -102,6 +107,6 @@ The product requirements document remains the broader scope reference. Check it 
 
 1. Read this file, `README.md`, package scripts, the PRD and the current git status.
 2. Confirm the local branch and latest commit before editing.
-3. Pick the next narrow deliverable from the remaining PRD milestones (offline POS queue, AI forecasts, custom domains, production monitoring).
+3. Pick the next narrow deliverable from the remaining PRD milestones (inventory forecasting, custom domains, production monitoring).
 4. Inspect the existing authorization, tenant data model and test conventions before changing the API.
 5. Add focused coverage for the user requested behavior, run relevant project checks, update this handoff with verified results, commit and push if that matches the user's continuing instruction.
