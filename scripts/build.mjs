@@ -10,7 +10,7 @@ const zip = execFileSync(process.platform==='win32'?'python':'python3',['-c',[
  "import io,zipfile,sys,pathlib",
  "b=io.BytesIO()",
  "with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:",
- " for item in ['README.md','package.json','package-lock.json','playwright.config.js','.gitignore','public','scripts','src','drizzle','tests','.openai','.github/workflows']:",
+ " for item in ['README.md','Dockerfile','compose.yaml','.dockerignore','package.json','package-lock.json','playwright.config.js','.gitignore','public','scripts','src','drizzle','tests','.openai','.github/workflows']:",
  "  p=pathlib.Path(item)",
  "  for f in ([p] if p.is_file() else sorted(p.rglob('*'))):",
  "   if f.is_file(): z.write(f,'RetailPilot/'+str(f))",
@@ -21,7 +21,7 @@ let bundle=(await readFile('public/plans.js','utf8')).replace(/^export /gm,'')+'
 bundle+='\nconst assets='+JSON.stringify(assets)+';\n';
 bundle+=`export default {async scheduled(event,env){await Promise.all([flushEmail(env),flushWhatsApp(env)])},async fetch(request,env,ctx){
 const url=new URL(request.url);
-if(url.pathname.startsWith('/api/')){const response=await api(request,env);if(ctx&&(mailReady(env)||whatsappReady(env)))ctx.waitUntil(Promise.all([flushEmail(env),flushWhatsApp(env)]));return response;}
+if(url.pathname.startsWith('/api/')){const response=await api(request,env);if(url.pathname!=='/api/health'&&ctx&&(mailReady(env)||whatsappReady(env)))ctx.waitUntil(Promise.all([flushEmail(env),flushWhatsApp(env)]));return response;}
 if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
 const file=assets[url.pathname==='/'?'/index.html':url.pathname];
 if(!file)return new Response('Not found',{status:404});

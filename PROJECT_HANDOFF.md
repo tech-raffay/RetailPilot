@@ -1,6 +1,6 @@
 # RetailPilot project handoff
 
-Updated 6 December 2026. This file summarizes the repository and known next steps for a future developer or AI agent. Treat source code and current test results as authoritative when details differ.
+Updated 23 December 2026. This file summarizes the repository and known next steps for a future developer or AI agent. Treat source code and current test results as authoritative when details differ.
 
 ## Project
 
@@ -37,27 +37,29 @@ The product requirements document remains the broader scope reference. Check it 
 
 ## Current release / verification facts
 
-- WhatsApp Business Cloud API delivery was added on 6 December 2026 on top of `1d8faa9`. Check `git log` for the commit hash and push status (GitHub push failed earlier due to local `SEC_E_UNTRUSTED_ROOT` proxy certificate error).
-- Latest run: backend tests 27 passing (including 2 new WhatsApp delivery/webhook/GDPR tests), Playwright 16 passing, Cloudflare Worker build succeeded.
+- On 23 December the local suite passed 30 backend tests and 16 Chromium journeys. Node 24 reported 97.45% line and 84.02% branch coverage across src/*.js. The Worker built successfully. The local stock check reported zero alerts across two business workspaces with a single variant between them.
+- The POS now releases stock after a definitive first Stripe session rejection. Ambiguous retries retain reservations. Billing handles delayed successful Checkout payments. These scenarios use provider fixtures.
+- Docker Compose, a database readiness endpoint and a container replacement check in GitHub Actions were added. Docker was unavailable locally. Confirm the container job in Actions before claiming Docker verification.
+- WhatsApp integration landed in 0e19abb and still needs a real Meta delivery check with a consenting recipient.
 - WhatsApp UI was smoke tested with Playwright against an isolated temporary database on port 4177: Settings → WhatsApp delivery status modal, saving alert phone, POS checkout WhatsApp receipt checkbox, and queued receipt count update.
 - Workspace suspension/reactivation was added on 6 December 2026 in `1d8faa9`.
 - Suspension UI was smoke tested with Playwright against an isolated temporary database on port 4176: operator suspend dialog with required reason, directory status at desktop and mobile width, merchant blocked with a support message, reactivation and merchant access restored.
 - In this Windows shell, `http_proxy` is set; Playwright's local web server check needs `NO_PROXY=127.0.0.1,localhost` or it reports port 4174 as already used.
 - Before that, the last commit was `5c216b6` (platform business directory).
 - Platform directory was additionally smoke tested against an isolated local database. Operator sign in, successful usage counts, search, mobile width, protected reserved signup and denial for a regular account worked.
-- An earlier isolated connected Stripe sandbox verification did complete a £1 GBP storefront payment, signed webhook settlement, receipt queueing, full refund and stock restoration. This was recorded in README on 23 November 2026.
+- An earlier isolated connected Stripe sandbox verification did complete a £1 GBP POS payment, signed webhook settlement, receipt queueing, full refund and stock restoration. This was recorded in README on 23 November 2026.
 - A separate later manual Stripe Checkout experiment was still open/unpaid at last check on 24 November 2026. Its verifier was temporary and did not represent a production order. Because the test flow is stale, recheck before resuming it. Never report payment success without checking the Stripe session and local order record.
 - Local app was restarted at `http://127.0.0.1:4175` after the last code change. Availability is not guaranteed after machine restart.
-- Latest code was pushed to GitHub. Hosted deployment of the platform directory was not confirmed.
+- Check current GitHub Actions and hosting separately. The latest hosted revision is unconfirmed.
 
 ## Known work remaining
 
 ### Product / platform
 
-1. Done: platform operator workspace suspension and reactivation. Possible follow ups: optionally revoke active sessions on suspend, notify the owner by email, add an operator filter for suspended businesses, and decide whether suspension should pause Stripe billing.
-2. Continue the remaining PRD milestones after reviewing the actual PRD. README lists offline POS queue, AI forecasts, custom domains and production monitoring as later work.
-3. Deploy the latest source to the hosted private pilot and smoke test the deployed directory, only if deployment credentials and the intended environment are available.
-4. Consider the production-readiness gap. Live payments and terminals, provider onboarding, monitoring, operational recovery and production support are not established by sandbox/local testing.
+1. Prepare an isolated public demo with synthetic records and disabled external sends. Review public access and the Worker source ZIP route before publishing. Confirm the mobile case study, demo reset and checkout on the deployed URL.
+2. Verify connected Stripe storefront payment, pickup, refund, subscription lifecycle and WhatsApp delivery in authorized sandbox environments. Check daily backups, recovery drills and alerts before onboarding paying shops.
+3. Measure dashboard and cart latency against the PRD, check accessibility, and add structured request IDs and monitoring. Indexed order and inventory tables are the priority if workspace documents become a bottleneck.
+4. For client customization, prioritize white-label branding and custom domains. Later options include offline queue reconciliation, forecasts and terminal support. Evaluate Redis for shared rate limits when there are multiple app instances. Existing SQL outboxes support delivery retries.
 
 ### User supplied provider configuration
 

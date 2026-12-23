@@ -2,6 +2,28 @@
 
 RetailPilot is a working retail management application for independent shops. The default workspace is Northline Outfitters, a fictional two-location retailer with 90 days of sample orders. Each new demo session has its own business data. Demo sessions expire at UTC midnight. Expired demos are removed in batches when a new demo opens.
 
+## Run the portfolio demo with Docker Compose
+
+With Docker running, use `docker compose up --build --wait` from the repository root. Open [the demo](http://127.0.0.1:4173/welcome.html) or [the guided sale and return](http://127.0.0.1:4173/case-study.html). This starts a single Node 24 service on loopback. The container runs as the node user with a read-only application filesystem. SQLite lives in the named volume mounted at `/data`. The build excludes host databases and local credentials. Compose starts with demo payments and no external delivery credentials.
+
+Check `docker compose ps` and `GET /api/health` for database readiness. The endpoint reads the workspace table without returning merchant data. Use `docker compose exec retailpilot npm run backup` for an in-volume snapshot and copy it off the volume for independent recovery. Stop with `docker compose down`. The volume persists across container replacements.
+
+## How a sale flows through RetailPilot
+
+```mermaid
+flowchart LR
+  POS[Staff register] --> API[RetailPilot API]
+  Shop[Pickup storefront] --> API
+  API --> Rules[Check access, price and stock]
+  Rules --> DB[(SQLite locally or D1 hosted)]
+  API --> Stripe[Stripe sandbox]
+  Stripe -->|Signed events| API
+  DB --> Jobs[Email and WhatsApp outboxes]
+  Jobs --> Delivery[Resend and Meta]
+```
+
+For a short walkthrough, open the guided sale, sell two London jackets, show the GBP 119.98 receipt and low-stock flag, then return the order and show stock restored from 8 to 10. Show the last-unit concurrency test to explain how the register and storefront share stock. Run `npm run test:coverage` for backend coverage across `src/*.js`. CI enforces an aggregate 80% line threshold and runs browser journeys separately.
+
 ## Run locally
 
 Open `/welcome.html` for the demo and pricing page. Choose Owner to open a fresh sample dashboard or Cashier to open a fresh register. The root URL opens the workspace. Pricing and workspace limits use the same plan definitions.

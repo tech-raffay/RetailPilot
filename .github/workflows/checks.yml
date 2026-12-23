@@ -13,7 +13,23 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: npm run test:coverage
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --wait --wait-timeout 90
+      - name: Verify a workspace survives container replacement
+        run: |
+          base=http://127.0.0.1:4173
+          jar="$RUNNER_TEMP/cookies"
+          curl -fsS "$base/welcome.html" > /dev/null
+          curl -fsS -c "$jar" -H 'Content-Type: application/json' -d '{"role":"Owner"}' "$base/api/demo" > /dev/null
+          docker compose up --force-recreate --wait --wait-timeout 90
+          curl -fsS -b "$jar" "$base/api/state" | jq -e '.workspace.name == "Northline Outfitters"'
+      - if: always()
+        run: docker compose down

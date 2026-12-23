@@ -14,6 +14,7 @@
     "check:stock": "node --env-file-if-exists=.env.local scripts/check-stock.mjs",
     "monitor:payments": "node --env-file-if-exists=.env.local scripts/monitor-payments.mjs",
     "test": "node --test scripts/retail.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/*.js\" --test-coverage-lines=80 scripts/retail.test.mjs",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

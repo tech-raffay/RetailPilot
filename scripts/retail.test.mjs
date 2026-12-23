@@ -17,6 +17,80 @@ async function call(path,body,cookie='',person='',email='',env={}){
 }
 async function demo(role='Owner'){const r=await call('demo',{role});assert.equal(r.status,200);return r.cookie}
 const cart=(key,qty=2)=>({key,method:'Cash',store:'london',items:[{id:'JKT-001',qty}],received:200000});
+test('health reads workspace storage without disclosing records or database errors',async()=>{
+ const health=await call('health');
+ assert.equal(health.status,200);
+ assert.deepEqual(health.body,{status:'ok'});
+ assert.equal((await call('health',{})).status,405);
+ const broken=await call('health',undefined,'','','',{DB:{prepare(){throw Error('private path')}}});
+ assert.equal(broken.status,503);
+ assert.deepEqual(broken.body,{status:'unavailable'});
+});
+
+test('POS releases a rejected Stripe checkout once and keeps ambiguous reservations',async t=>{
+ const env={DB:openDatabase(),STRIPE_TEST_KEY:'sk_test_fixture',STRIPE_WEBHOOK_SECRET:'fixture'};
+ t.after(()=>env.DB.raw.close());
+ const owner=(await call('onboard',{owner:'A',name:'POS shop',store:'London'},'','pos-owner','',env)).cookie;
+ const request=(path,data)=>call(path,data,owner,'pos-owner','',env);
+ const org=(await request('identity')).body.workspaces[0].org_id;
+ env.STRIPE_ACCOUNTS=org+'=acct_pos';
+ await request('stripe/account',{account:'acct_pos'});
+ const item=await request('product',{name:'Coat',sku:'COAT',category:'Test',price:500,cost:100,quantity:1,threshold:0,store:'london'});
+ const checkout=key=>request('checkout',{key,method:'Stripe',store:'london',items:[{id:item.body.id,qty:1}]});
+ const stock=async()=>(await request('state')).body.workspace.products[0].stock.london;
+ let status=400;
+ t.mock.method(globalThis,'fetch',async()=>Response.json({error:{message:'Checkout failed'}},{status}));
+ assert.equal((await checkout('rejected')).body.code,'checkout_cancelled');
+ assert.equal((await checkout('rejected')).body.status,'Cancelled');
+ assert.equal(await stock(),1);
+ status=503;
+ assert.equal((await checkout('uncertain')).status,502);
+ assert.equal(await stock(),0);
+ status=403;
+ assert.equal((await checkout('uncertain')).status,502);
+ assert.equal(await stock(),0);
+});
+
+test('subscription checkout, delayed settlement, portal and cancellation use platform billing',async t=>{
+ const env={DB:openDatabase(),STRIPE_TEST_KEY:'sk_test_fixture',STRIPE_WEBHOOK_SECRET:'fixture',STRIPE_PRICE_GROWTH:'price_growth'};
+ t.after(()=>env.DB.raw.close());
+ const owner=(await call('onboard',{owner:'A',name:'Billing shop',store:'London'},'','billing-owner','',env)).cookie;
+ const request=(path,data)=>call(path,data,owner,'billing-owner','',env);
+ const org=(await request('identity')).body.workspaces[0].org_id;
+ const state=async()=>(await request('state')).body.workspace;
+ t.mock.method(globalThis,'fetch',async(url,{headers,body})=>{
+   assert.equal(headers['Stripe-Account'],undefined);
+   if(url.endsWith('/billing_portal/sessions'))assert.equal(body.get('customer'),'cus_fixture');
+   else{
+     assert.equal(body.get('mode'),'subscription');
+     assert.equal(body.get('line_items[0][price]'),'price_growth');
+     assert.equal(body.get('subscription_data[metadata][org]'),org);
+   }
+   return Response.json({url:'https://example.test/session'});
+ });
+ assert.equal((await request('stripe/billing',{plan:'Growth'})).status,200);
+ async function send(id,type,fields){
+   const object={metadata:{org,flow:'billing',plan:'Growth'},customer:'cus_fixture',subscription:'sub_fixture',...fields};
+   const raw=JSON.stringify({id,type,livemode:false,data:{object}});
+   const time=Math.floor(Date.now()/1000);
+   const signature=createHmac('sha256',env.STRIPE_WEBHOOK_SECRET).update(time+'.'+raw).digest('hex');
+   const response=await api(new Request('https://retail.test/api/stripe/webhook',{
+     method:'POST',body:raw,headers:{'Stripe-Signature':'t='+time+',v1='+signature}
+   }),env);
+   assert.equal(response.status,200);
+ }
+ await send('pending','checkout.session.completed',{payment_status:'unpaid'});
+ assert.equal((await state()).billing,'trial');
+ await send('paid','checkout.session.async_payment_succeeded',{payment_status:'paid'});
+ assert.equal((await state()).plan,'Growth');
+ assert.equal((await state()).billing,'active');
+ assert.equal((await request('stripe/portal',{})).status,200);
+ assert.equal((await request('stripe/billing',{plan:'Growth'})).status,400);
+ await send('cancel','customer.subscription.deleted',{id:'sub_fixture',status:'canceled'});
+ await send('late','checkout.session.completed',{payment_status:'paid'});
+ assert.equal((await state()).billing,'canceled');
+ assert.ok((await state()).graceEnd>Date.now());
+});
 test('platform directory requires an approved identity and only exposes business usage',async t=>{
  const db=openDatabase(); t.after(()=>db.raw.close());
  const env={DB:db,RETAILPILOT_PLATFORM_ADMINS:'ops-two, ops-one, demo:fixture'};

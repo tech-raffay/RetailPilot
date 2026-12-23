@@ -1,0 +1,17 @@
+services:
+  retailpilot:
+    build: .
+    ports:
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - retail-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  retail-data:

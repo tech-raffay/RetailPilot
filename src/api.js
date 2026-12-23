@@ -211,7 +211,15 @@ async function webhook(req,env){
       if(event.type==='checkout.session.async_payment_failed')cancelReservation(s,order,'Payment failed');
       if(event.type==='checkout.session.expired')cancelReservation(s,order,'Expired checkout');
     }else if(meta.flow==='billing'&&!event.account){
-      if(event.type==='checkout.session.completed'&&o.payment_status==='paid'&&plans[meta.plan]){s.plan=meta.plan;s.billing='active';s.stripeCustomer=o.customer;s.subscription=o.subscription}
+      const checkoutPaid=['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(event.type)
+        &&o.payment_status==='paid'&&o.subscription&&o.customer&&Object.hasOwn(plans,meta.plan);
+      if(checkoutPaid&&o.subscription!==s.subscription){
+        s.plan=meta.plan;
+        s.billing='active';
+        s.stripeCustomer=o.customer;
+        s.subscription=o.subscription;
+        s.graceEnd=null;
+      }
       if(event.type.startsWith('customer.subscription.')&&o.id===s.subscription){const subPlan=Object.keys(plans).find(p=>env['STRIPE_PRICE_'+p.toUpperCase()]===o.items?.data?.[0]?.price?.id&&o.items?.data?.[0]?.price?.id);if(subPlan)s.plan=subPlan;s.billing=o.status;s.graceEnd=s.graceEnd||Date.now()+3*86400000;if(o.status==='active')s.graceEnd=null}
     }
     s.events.push(event.id);
@@ -238,6 +246,15 @@ export async function api(req,env){
  try{
   const u=new URL(req.url),path=u.pathname.slice('/api/'.length),db=env.DB;
   if(!db)fail('Workspace storage is unavailable.',503);
+  if(path==='health'){
+    if(req.method!=='GET')fail('Method not allowed.',405);
+    try{
+      await db.prepare('SELECT revision FROM organizations LIMIT 1').first();
+      return json({status:'ok'});
+    }catch{
+      return json({status:'unavailable'},503);
+    }
+  }
   if(path==='platform/businesses')return await businessDirectory(req,env,u);
   const platformRoute=path.match(/^platform\/businesses\/([A-Za-z0-9-]{1,64})\/(suspend|reactivate)$/);
   if(platformRoute)return await suspensionAction(req,env,u,platformRoute[1],platformRoute[2]);
@@ -399,9 +416,28 @@ export async function api(req,env){
   }
   if(path==='checkout'&&b.method==='Stripe'){
     if(!current.stripeAccount||!stripeReady(env))fail('Connect a test merchant account first.');
-    const o=await write(db,id,s=>change(s,'checkout',b,m),env);
+    const {order:o,created}=await write(db,id,s=>{
+      const count=s.orders.length;
+      const order=change(s,'checkout',b,m);
+      return {order,created:s.orders.length>count};
+    },env);
     if(o.status!=='Pending'||o.paymentProcessing)return json(o);
-    const checkout=await retailCheckoutUrl(env,u.origin,id,o,current.stripeAccount);return json({...o,url:checkout.url});
+    try{
+      const checkout=await retailCheckoutUrl(env,u.origin,id,o,current.stripeAccount);
+      return json({...o,url:checkout.url});
+    }catch(error){
+      // A retry may have a valid session from an earlier, interrupted response.
+      if(created&&error.providerRejected){
+        const cancelled=await write(db,id,s=>{
+          const pending=s.orders.find(order=>order.id===o.id);
+          if(pending.status!=='Pending'||pending.paymentProcessing)return false;
+          cancelReservation(s,pending,'Checkout unavailable');
+          return true;
+        });
+        if(cancelled)error.code='checkout_cancelled';
+      }
+      throw error;
+    }
   }
   if(path==='plan')b.memberCount=(await members(db,id)).length;
   return json(await write(db,id,s=>change(s,path,b,m),env,path==='customer/remove'?b.id:null));

@@ -105,7 +105,12 @@ document.querySelector('#modal').addEventListener('click',e=>{if(e.target===e.cu
 document.addEventListener('submit',async e=>{const f=e.target.closest('form[data-form]');if(!f)return;e.preventDefault();if(busy)return;busy=true;const button=f.querySelector('[type=submit]');button.disabled=true;const b=Object.fromEntries(new FormData(f)),action=f.dataset.form;try{
  if(action==='loyalty/settings'||action==='storefront/settings')b.enabled=b.enabled==='on';
  if(action==='discount'){ctx.redeemReward=false;ctx.discount=Number(b.discount);ctx.cartKey=crypto.randomUUID();close();bodyOnly();return}
- if(action==='checkout'){const method=b.method==='Decline'?'Demo card':b.method;const r=await api('checkout',{method,decline:b.method==='Decline',emailReceipt:b.emailReceipt==='on',whatsappReceipt:b.whatsappReceipt==='on',received:Math.round((Number(b.received)||0)*100),items:cartLines().map(l=>({id:l.p.id,qty:l.qty})),discount:ctx.discount,redeemReward:ctx.redeemReward,customer:ctx.customer,store:localStore(),key:ctx.cartKey});if(r.url){location.assign(r.url);return}resetCart();await refresh(r.status==='Pending'?'Stripe is processing the payment.':'Sale completed. Inventory updated.');orderDetail(r.id);return}
+ if(action==='checkout'){const method=b.method==='Decline'?'Demo card':b.method;const r=await api('checkout',{method,decline:b.method==='Decline',emailReceipt:b.emailReceipt==='on',whatsappReceipt:b.whatsappReceipt==='on',received:Math.round((Number(b.received)||0)*100),items:cartLines().map(l=>({id:l.p.id,qty:l.qty})),discount:ctx.discount,redeemReward:ctx.redeemReward,customer:ctx.customer,store:localStore(),key:ctx.cartKey});if(r.url){location.assign(r.url);return}
+   if(r.status==='Cancelled'){
+     ctx.cartKey=crypto.randomUUID();
+     throw new Error('This checkout was cancelled. Review your basket and try again.');
+   }
+   resetCart();await refresh(r.status==='Pending'?'Stripe is processing the payment.':'Sale completed. Inventory updated.');orderDetail(r.id);return}
  if(action==='catalogPreview'){await previewCatalogFile(f);return}
  if(action==='catalogCommit'){
    const result=await api('products/import',f.importPayload);
@@ -129,7 +134,10 @@ document.addEventListener('submit',async e=>{const f=e.target.closest('form[data
  if(action==='invite'){const r=await api(action,b);modal(r.sent?'Invitation emailed':r.queued?'Invitation email queued':'Invitation ready','<p>Share this link with '+esc(b.email)+'.</p><input class="full" readonly value="'+esc(r.link)+'" aria-label="Invitation link">');return}
  const r=await api(action,b);if(action==='onboard'||action==='join'){await load();resetCart();ctx.store='all';go('overview');notify('Workspace ready.');return}
  close();await refresh(action==='refund'?'Return recorded.':'Changes saved.');if(action==='refund')orderDetail(r.id)
- }catch(err){f.querySelector('.form-error').textContent=err.message}finally{busy=false;button.disabled=false}});
+ }catch(err){
+   if(err.code==='checkout_cancelled')ctx.cartKey=crypto.randomUUID();
+   f.querySelector('.form-error').textContent=err.message;
+ }finally{busy=false;button.disabled=false}});
 window.addEventListener('popstate',()=>{if(ctx.s){const id=location.hash.slice(1);resetPage(links.some(r=>r[0]===id)&&allowed(id)?id:cashRole()?'pos':'overview');render()}});
 async function boot(){try{try{await load()}catch(e){const suspended=e.code==='workspace_suspended';if(e.status!==401&&!suspended)throw e;const who=await api('identity');const open=who.workspaces.find(w=>!w.suspended);if(open)await api('switch',{org:open.org_id});else if(who.workspaces.length)throw suspended?e:new Error('Your workspaces are suspended. Contact RetailPilot support to restore access.');else await api('demo',{role:'Owner'});await load()}const target=location.hash.slice(1);resetPage(links.some(r=>r[0]===target)&&allowed(target)?target:cashRole()?'pos':'overview');render();const params=new URLSearchParams(location.search);if(params.has('new'))await showForm('onboardForm');if(params.has('invite')){const token=params.get('invite');modal('Accept team invitation',ctx.signedIn?form('join',field('Your name','name')+'<input type="hidden" name="token" value="'+esc(token)+'">','Join workspace'):'<a class="btn primary" target="_top" href="/signin-with-chatgpt?return_to='+encodeURIComponent(location.pathname+location.search)+'">Sign in to accept</a>')}}
  catch(e){app.innerHTML='<div class="startup"><img src="/mark.svg" width="42" alt=""><b>RetailPilot</b><p>'+esc(e.message)+'</p><button class="btn primary" id="retry">Retry connection</button></div>';document.querySelector('#retry').onclick=boot}}

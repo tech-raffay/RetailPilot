@@ -1,0 +1,13 @@
+**
+!package.json
+!public/
+!public/**
+!src/
+!src/**
+!drizzle/
+!drizzle/**
+!scripts/
+!scripts/dev.mjs
+!scripts/local-db.mjs
+!scripts/backup.mjs
+!scripts/check-stock.mjs
