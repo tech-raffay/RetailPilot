@@ -1,5 +1,26 @@
 export const whatsappReady = env => Boolean(env?.WHATSAPP_ACCESS_TOKEN && env?.WHATSAPP_PHONE_NUMBER_ID);
 
+function whatsappPhoneUrl(env) {
+  const version = /^v\d+\.\d+$/.test(env.WHATSAPP_API_VERSION || '') ? env.WHATSAPP_API_VERSION : 'v21.0';
+  return 'https://graph.facebook.com/' + version + '/' + encodeURIComponent(env.WHATSAPP_PHONE_NUMBER_ID);
+}
+
+export async function checkWhatsApp(env) {
+  if (!whatsappReady(env)) return 'Add a phone number ID and access token.';
+  try {
+    const response = await (env.WHATSAPP_FETCH || fetch)(whatsappPhoneUrl(env) + '?fields=id', {
+      headers: {Authorization:'Bearer ' + env.WHATSAPP_ACCESS_TOKEN},
+      signal: AbortSignal.timeout(8000)
+    });
+    const data = await response.json();
+    if (data.error?.error_subcode === 463) return 'Access token expired. Replace it in server settings.';
+    if (response.ok && data.id === env.WHATSAPP_PHONE_NUMBER_ID) return 'Phone number accessible. Check delivery history for receipts.';
+    return 'Check the token, phone number ID and permissions.';
+  } catch {
+    return 'Could not reach Meta. Try again later.';
+  }
+}
+
 export function normalizeWhatsAppPhone(value) {
   if (typeof value !== 'string') return '';
   let digits = value.trim().replace(/[\s().-]+/g, '');
@@ -83,8 +104,7 @@ export async function deliverWhatsApp(env, id) {
   if (!job) return false;
   let status = 'failed', providerId = null;
   if (now - job.first_attempt < 23 * 3600000) {
-    const version = /^v\d+\.\d+$/.test(env.WHATSAPP_API_VERSION || '') ? env.WHATSAPP_API_VERSION : 'v21.0';
-    const endpoint = 'https://graph.facebook.com/' + version + '/' + encodeURIComponent(env.WHATSAPP_PHONE_NUMBER_ID) + '/messages';
+    const endpoint = whatsappPhoneUrl(env) + '/messages';
     try {
       const response = await (env.WHATSAPP_FETCH || fetch)(endpoint, {
         method: 'POST',

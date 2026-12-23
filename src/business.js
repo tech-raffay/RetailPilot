@@ -143,7 +143,17 @@ export function change(s,action,b,m){
     permit(m.role,['Owner']);
     if(typeof b.enabled!=='boolean')fail('Choose a storefront status.');
     const store=storeFor(s,b.store);
-    s.storefront={enabled:b.enabled,store:store.id};
+    const previous=s.storefront?.branding;
+    const theme=b.theme??previous?.theme??'forest';
+    if(!['forest','navy','berry','clay'].includes(theme))fail('Choose a storefront colour.');
+    const logo=str(b.logo??previous?.logo,512);
+    if(logo){
+      let url;
+      try{url=new URL(logo)}catch{fail('Enter a valid logo URL.')}
+      if(url.protocol!=='https:'||url.username||url.password)fail('Use a public HTTPS logo URL.');
+    }
+    const headline=str(b.headline??previous?.headline,70);
+    s.storefront={enabled:b.enabled,store:store.id,branding:{theme,logo,headline}};
     if(s.demo)s.storefront.expires=(Math.floor(Date.now()/86400000)+1)*86400000;
     out=s.storefront;
   }else if(action==='pickup/collect'){

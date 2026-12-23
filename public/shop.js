@@ -91,6 +91,7 @@ async function checkout(){
   }finally{busy=false;if(shop)basket()}
 }
 function confirmation(order){
+  if(order.name)applyBrand(order.name,order.branding);
   clearTimeout(timer);notify('');get('storefront').hidden=true;
   get('basket-link').hidden=true;
   const box=get('confirmation');box.hidden=false;
@@ -109,8 +110,17 @@ function confirmation(order){
   }
 }
 async function refreshOrder(){try{confirmation(await request('/status',{key:pendingKey}))}catch(e){notify(e.message);if(!e.status)timer=setTimeout(refreshOrder,5000)}}
+function applyBrand(name,branding={}){
+  document.title=name+' · Shop for pickup';
+  get('brand').textContent=name;
+  document.body.dataset.theme=branding.theme||'forest';
+  document.querySelector('h1').textContent=branding.headline||'Shop for pickup';
+  const logo=get('logo');
+  logo.onerror=()=>{logo.onerror=null;logo.src='/mark.svg'};
+  logo.src=branding.logo||'/mark.svg';
+}
 async function loadShop(){
-  shop=await request();document.title=shop.name+' · Shop for pickup';get('brand').textContent=shop.name;
+  shop=await request();applyBrand(shop.name,shop.branding);
   get('location').textContent=[shop.store.name,shop.store.address,shop.demo?'Demo checkout':'Sandbox checkout'].filter(Boolean).join(' · ');
   for(const [id,qty] of cart){
     const p=shop.products.find(p=>p.id===id);

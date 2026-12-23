@@ -205,12 +205,19 @@ test('cashier applies an earned loyalty reward to the next sale',async({page})=>
 test('a guest shops on mobile and staff confirm pickup with the buyer code',async({page,browser})=>{
   await page.goto('/#settings');
   await page.getByRole('button',{name:'Edit storefront'}).click();
+  await page.getByLabel('Shop headline').fill('Pick up your favourites');
+  await page.getByLabel('Brand colour').selectOption('berry');
+  await page.getByLabel('Logo URL').fill('https://logo.example.test/shop.png');
   await page.getByLabel('Open storefront to shoppers').check();
   await page.getByRole('button',{name:'Save storefront'}).click();
   const url=await page.getByRole('link',{name:'Open storefront'}).getAttribute('href');
   const guest=await browser.newContext({baseURL:new URL(page.url()).origin,viewport:{width:375,height:812}});
   try{
-    const shopper=await guest.newPage();await shopper.goto(url);
+    const shopper=await guest.newPage();
+    await shopper.route('https://logo.example.test/**',route=>route.abort());
+    await shopper.goto(url);
+    await expect(shopper.getByRole('heading',{name:'Pick up your favourites'})).toHaveCSS('color','rgb(134, 41, 82)');
+    await expect(shopper.locator('#logo')).toHaveAttribute('src','/mark.svg');
     await shopper.getByRole('searchbox').fill('JKT-001');
     await shopper.getByRole('button',{name:'Add to basket'}).click();
     await shopper.getByRole('button',{name:'Place demo order'}).click();
@@ -227,6 +234,8 @@ test('a guest shops on mobile and staff confirm pickup with the buyer code',asyn
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await shopper.reload();
     await expect(shopper.getByRole('heading',{name:'Order collected'})).toBeVisible();
+    await expect(shopper.locator('#brand')).toHaveText('Northline Outfitters');
+    await expect(shopper.locator('body')).toHaveAttribute('data-theme','berry');
   }finally{await guest.close()}
 });
 

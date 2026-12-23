@@ -82,6 +82,9 @@ export function showForm(act,id=''){
  if(act==='storefrontForm'&&owner())return modal('Online storefront',form('storefront/settings',
    desc('Share all catalog variants, prices and availability at one pickup location. Business orders use Stripe test checkout.')
    +selectField('Pickup location','store',shops(),s.storefront?.store||s.stores[0].id)
+   +field('Shop headline','headline','text',s.storefront?.branding?.headline,'maxlength="70" placeholder="Shop for pickup"')
+   +field('Logo URL','logo','url',s.storefront?.branding?.logo,'maxlength="512" placeholder="https://example.com/logo.png"')
+   +selectField('Brand colour','theme',[['forest','Forest green'],['navy','Midnight blue'],['berry','Berry'],['clay','Terracotta']],s.storefront?.branding?.theme||'forest')
    +check('enabled','Open storefront to shoppers',s.storefront?.enabled),'Save storefront'));
  if(act==='collectForm')return modal('Collect pickup order',form('pickup/collect',
    '<input type="hidden" name="id" value="'+esc(id)+'">'+field('Customer pickup code','code'),'Confirm collection'));

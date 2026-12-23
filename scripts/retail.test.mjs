@@ -187,11 +187,41 @@ test('platform operators can suspend and reactivate a business while keeping its
  assert.deepEqual(audit.map(a=>[a.action,a.principal,a.reason]),[['platform/suspend','ops-one','Chargeback review'],['platform/reactivate','ops-one',undefined]]);
  assert.equal((await call('join',{token:inviteToken,name:'Mia'},'','mia','mia@example.com',env)).status,200);
 });
+test('owners can diagnose restricted payments and expired WhatsApp credentials without sending messages',async t=>{
+ const person='connection-owner';
+ const env={DB:openDatabase(),STRIPE_TEST_KEY:'sk_test_fixture',STRIPE_WEBHOOK_SECRET:'fixture',
+   WHATSAPP_ACCESS_TOKEN:'token_fixture',WHATSAPP_PHONE_NUMBER_ID:'123'};
+ t.after(()=>env.DB.raw.close());
+ const owner=(await call('onboard',{name:'Connections',store:'London',owner:'Owner'},'',person,'',env)).cookie;
+ const request=(path,body)=>call(path,body,owner,person,'',env);
+ const org=(await request('identity')).body.workspaces[0].org_id;
+ env.STRIPE_ACCOUNTS=org+'=acct_fixture';
+ await request('stripe/account',{account:'acct_fixture'});
+ let ready=false;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+   assert.equal(options.method??'GET','GET');
+   if(new URL(url).hostname==='graph.facebook.com')return ready?Response.json({id:'123'}):Response.json({error:{error_subcode:463}},{status:401});
+   assert.equal(url,'https://api.stripe.com/v1/accounts/acct_fixture');
+   return Response.json({charges_enabled:ready,capabilities:{card_payments:'active'},requirements:{currently_due:['business_type']}});
+ });
+ const check=async()=>(await request('integrations/check',{})).body;
+ const blocked=await check();
+ assert.match(blocked.merchant,/restricted/);
+ assert.match(blocked.whatsapp,/expired/);
+ assert.doesNotMatch(JSON.stringify(blocked),/fixture|business_type/);
+ ready=true;
+ const ok=await check();
+ assert.match(ok.merchant,/charges enabled/);
+ assert.match(ok.whatsapp,/accessible/);
+ assert.equal((await call('integrations/check',{},await demo())).status,403);
+});
 test('storefront limits public data and shares inventory with the register',async()=>{
  const owner=await demo();
  const state=async()=>(await call('state',undefined,owner)).body.workspace;
  const shopPath='shop/'+new URL((await state()).storefrontUrl,'https://retail.test').searchParams.get('shop');
  const configure=enabled=>call('storefront/settings',{enabled,store:'london'},owner);
+ assert.equal((await call('storefront/settings',{enabled:true,store:'london',logo:'javascript:alert(1)'},owner)).status,400);
+ assert.equal((await call('storefront/settings',{enabled:true,store:'london',theme:'unknown'},owner)).status,400);
  assert.equal((await call(shopPath)).status,404);
  assert.equal((await call('storefront/settings',{enabled:true,store:'london'},await demo('Cashier'))).status,403);
  await configure(true);
@@ -683,6 +713,7 @@ test('WhatsApp delivery normalizes phones, retries failures, verifies webhooks a
  const cashier=(await call('join',{token:new URL(inv.body.link).searchParams.get('invite'),name:'Cashier'},'','wa-cashier','cashier@example.com',env)).cookie;
 
  assert.equal((await call('whatsapp/status',undefined,cashier,'wa-cashier','',env)).status,403);
+ assert.equal((await call('integrations/check',{},cashier,'wa-cashier','',env)).status,403);
  assert.equal((await call('whatsapp/settings',{alertPhone:'+447700900111'},cashier,'wa-cashier','',env)).status,403);
  assert.equal((await as('whatsapp/settings',{alertPhone:'bad'})).status,400);
  const cfg=await as('whatsapp/settings',{alertPhone:'07700 900111'});

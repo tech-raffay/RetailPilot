@@ -2,7 +2,13 @@
 * {box-sizing:border-box} body {margin:0} [hidden],#notice:empty {display:none}
 header,main {max-width:1360px;margin:auto;padding:22px clamp(16px,4vw,64px)}
 header {display:flex;align-items:center;gap:.65rem;border-bottom:1px solid #cdd4ca}
-#basket-link {margin-left:auto;color:#224d3d;font-weight:600}
+body {--accent:#224d3d}
+body[data-theme="navy"] {--accent:#203e75}
+body[data-theme="berry"] {--accent:#862952}
+body[data-theme="clay"] {--accent:#963d23}
+#logo {object-fit:contain;flex:none}
+#brand,h1,h3 {overflow-wrap:anywhere;color:var(--accent)}
+#basket-link {margin-left:auto;color:var(--accent);font-weight:600;flex:none}
 h1,h2,h3,p {margin:0} h1 {font:clamp(2.7rem,6vw,5.5rem)/1 Georgia,serif;letter-spacing:-.055em}
 h2 {font-size:1.3rem} h3 {font-size:1rem} #location,#notice {margin:.75rem 0;color:#46594f;line-height:1.5}
 .layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,310px);gap:clamp(22px,3vw,48px);margin:2rem 0}
@@ -10,7 +16,7 @@ h2 {font-size:1.3rem} h3 {font-size:1rem} #location,#notice {margin:.75rem 0;col
 #search {width:100%;margin-bottom:1.2rem} #catalog {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:1.6rem 1rem}
 article {min-width:0;display:flex;flex-direction:column;gap:.65rem} article img,.no-photo {width:100%;aspect-ratio:4/3;object-fit:cover;background:#e5e8df;border-radius:8px}
 .no-photo {display:grid;place-items:center;color:#4d6054} article select {max-width:100%}
-button {cursor:pointer;font-weight:600} button.primary {background:#224d3d;color:white;border-color:#224d3d}
+button {cursor:pointer;font-weight:600} button.primary,article button {background:var(--accent);color:white;border-color:var(--accent)}
 button:disabled {opacity:.55;cursor:default} :focus-visible {outline:3px solid #477dc0;outline-offset:2px}
 aside,#confirmation {background:white;border:1px solid #d6ddd2;border-radius:12px;padding:1.25rem;align-self:start}
 #confirmation {max-width:580px;margin:3rem auto} #confirmation>*+*,#basket>*+* {margin-top:.9rem}

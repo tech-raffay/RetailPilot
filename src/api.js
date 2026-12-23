@@ -1,6 +1,7 @@
 import {newWorkspace,uid,plans} from './catalog.js';
 import {change,fail,permit,required,str,refund,loyaltyReward,loyaltyBalances} from './business.js';
-import {stripeReady,stripe,verifyEvent} from './payments.js';
+import {stripeReady,stripe,verifyEvent,checkMerchant} from './payments.js';
+import {checkWhatsApp} from './whatsapp.js';
 import {planCatalogImport,commitCatalogImport} from './catalog-import.js';
 import {mailReady,receiptMessage,stockMessage,queueStatement,deliverEmail} from './email.js';
 import {whatsappReady,whatsappReceiptMessage,whatsappStockMessage,whatsappQueueStatement,verifyWhatsAppSignature,processWhatsAppWebhook} from './whatsapp.js';
@@ -143,7 +144,7 @@ async function storefront(req,env,u,id,action,b){
   if(!action&&req.method==='GET'){
     if(!available(shop))fail('This storefront is closed.',404);
     const store=shop.stores.find(s=>s.id===shop.storefront.store);
-    return json({name:shop.name,store:{id:store.id,name:store.name,address:store.address},demo:shop.demo,
+    return json({name:shop.name,branding:shop.storefront.branding,store:{id:store.id,name:store.name,address:store.address},demo:shop.demo,
       checkoutEnabled:shop.demo||!!(stripeReady(env)&&shop.stripeAccount),inclusive:shop.inclusive,
       products:shop.products.map(p=>({id:p.id,name:p.name,sku:p.sku,size:p.size,color:p.color,category:p.category,
         price:p.price,tax:p.tax??shop.vat,stock:p.stock[store.id]??0,image:p.photo?'/images/'+p.photo+'.webp':p.imageUrl||''}))});
@@ -155,7 +156,7 @@ async function storefront(req,env,u,id,action,b){
   let order=findOrder(shop);
   if(action==='status'){
     if(!order)fail('Pickup order not found.',404);
-    return json(publicPickup(order));
+    return json({...publicPickup(order),name:shop.name,branding:shop.storefront?.branding});
   }
   if(!order){
     order=await write(db,id,s=>{
@@ -288,6 +289,16 @@ export async function api(req,env){
   const id=m.org_id;
   if(path==='logout'&&req.method==='POST'){const t=(req.headers.get('Cookie')||'').match(/rp_session=([a-f0-9-]+)/)?.[1];if(t)await query(db,'DELETE FROM sessions WHERE token=?',await hash(t)).run();return json({ok:true},200,{'Set-Cookie':'rp_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'})}
   if(isSuspended(JSON.parse((await doc(db,id)).document)))suspendedFail();
+  if(path==='integrations/check'&&req.method==='POST'){
+    permit(m.role,['Owner']);
+    const shop=JSON.parse((await doc(db,id)).document);
+    if(shop.demo)fail('Open a business workspace to check connections.',403);
+    const [merchant,whatsapp]=await Promise.all([checkMerchant(env,id,shop.stripeAccount),checkWhatsApp(env)]);
+    const callbacks=env.WHATSAPP_VERIFY_TOKEN&&env.WHATSAPP_APP_SECRET
+      ?'Verification settings present. Check Meta for callback delivery.'
+      :'Add the verify token and app secret to track delivery.';
+    return json({merchant,whatsapp,callbacks,billing:shop.billing,plan:shop.plan});
+  }
   if(path==='email/status'&&req.method==='GET'){
     permit(m.role,['Owner']);
     const counts=(await query(db,'SELECT kind,status,count(*) AS count FROM email_outbox WHERE org_id=? GROUP BY kind,status',id).all()).results;

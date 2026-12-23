@@ -1,4 +1,21 @@
 import {fail} from './business.js';
+export async function checkMerchant(env,org,account){
+  if(!stripeReady(env))return 'Configure the Stripe sandbox key and webhook secret.';
+  if(!account)return 'Connect a sandbox merchant in Payments.';
+  if(!env.STRIPE_ACCOUNTS?.split(',').includes(org+'='+account))return 'Check the server assignment for this workspace.';
+  try{
+    const response=await fetch('https://api.stripe.com/v1/accounts/'+encodeURIComponent(account),{
+      headers:{Authorization:'Bearer '+env.STRIPE_TEST_KEY},signal:AbortSignal.timeout(8000)
+    });
+    if(!response.ok)return 'Check the Stripe key and connected account access.';
+    const merchant=await response.json();
+    if(merchant.charges_enabled&&merchant.capabilities?.card_payments==='active')return 'Sandbox card charges enabled.';
+    if(merchant.requirements?.currently_due?.length)return 'Charges restricted. Complete the outstanding account requirements in Stripe Connect.';
+    return 'Card charges unavailable. Review account status in Stripe Connect.';
+  }catch{
+    return 'Could not reach Stripe. Try again later.';
+  }
+}
 export function stripeReady(env){return !!(env.STRIPE_TEST_KEY?.startsWith('sk_test_')&&env.STRIPE_WEBHOOK_SECRET)}
 export async function stripe(env,path,fields,key,account){
   if(!stripeReady(env))fail('Stripe test payments have not been connected.',503);

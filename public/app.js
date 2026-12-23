@@ -33,12 +33,23 @@ async function act(action,id=''){
    const rows=counts.map(r=>'<div class="item-line"><span>'+esc(kinds[r.kind])+' · '+esc(statuses[r.status])+'</span><b>'+r.count+'</b></div>').join('');
    return modal('Email delivery','<p>'+(configured?'Resend configured.':'Set RESEND_API_KEY and RETAILPILOT_FROM_EMAIL on the server to enable email.')+'</p>'+(rows||'<p>No email activity yet.</p>'));
  }
+ if(action==='checkConnections'){
+   modal('Connections','<p id="connection-check" role="status">Checking Stripe and WhatsApp…</p>');
+   const result=document.getElementById('connection-check');
+   try{
+     const data=await api('integrations/check',{});
+     const rows=[['Stripe merchant',data.merchant],['Workspace billing',data.plan+' · '+data.billing],
+       ['WhatsApp',data.whatsapp],['Delivery webhooks',data.callbacks]];
+     result.innerHTML=rows.map(([name,value])=>'<strong>'+name+'</strong><br>'+esc(value)).join('<br><br>');
+   }catch(error){result.textContent=error.message}
+   return;
+ }
  if(action==='whatsappStatus'){
    const {configured,webhookConfigured,alertPhone,counts}=await api('whatsapp/status');
    const kinds={receipt:'Sale receipts',stock:'Low-stock alerts'};
    const statuses={queued:'Queued',accepted:'Accepted by Meta',delivered:'Delivered',failed:'Failed'};
    const rows=counts.map(r=>'<div class="item-line"><span>'+esc(kinds[r.kind]||r.kind)+' · '+esc(statuses[r.status]||r.status)+'</span><b>'+r.count+'</b></div>').join('');
-   const statusText=configured?'WhatsApp Business Cloud API configured.'+(webhookConfigured?' Delivery webhooks verified.':' Set WHATSAPP_APP_SECRET to verify delivery webhooks.'):'Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID on the server to enable WhatsApp delivery.';
+   const statusText=configured?'Credentials saved. Use Check connections under Payments to check access.'+(webhookConfigured?' Webhook signing secret saved.':' Webhook signing secret missing.'):'Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID on the server to enable WhatsApp delivery.';
    return modal('WhatsApp delivery','<p>'+esc(statusText)+'</p>'+(rows||'<p>No WhatsApp activity yet.</p>')+form('whatsapp/settings',field('Owner low-stock alert phone (E.164 or UK mobile)','alertPhone','tel',alertPhone,'placeholder="+44 7700 900123"'),'Save alert phone'));
  }
  if(action==='catalogImportForm')return catalogImportForm();

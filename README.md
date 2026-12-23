@@ -126,6 +126,10 @@ Owners can open **Settings → Email delivery** for queued, provider-accepted an
 
 ## WhatsApp delivery
 
+In a business workspace, open **Settings → Payments → Check connections**. This owner-only check reads Stripe merchant capabilities and Meta phone access, reports local subscription state and checks for callback settings. It sends no messages or charges. Confirm actual webhook deliveries separately in the provider dashboards.
+
+To customize the pickup page, use **Settings → Edit storefront**. Choose a colour, add a headline up to 70 characters and optionally supply a public HTTPS logo URL. The shop uses the default mark if the image fails to load.
+
 For business workspaces, configure `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` (from Meta's WhatsApp Business Cloud API) in the server environment, plus `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_APP_SECRET` to verify delivery status webhooks at `/api/whatsapp/webhook`. Demo workspaces suppress WhatsApp messages.
 
 At checkout, select a customer with a valid international (E.164) or UK mobile phone number and tick **WhatsApp receipt**. Cash sales queue the receipt on confirmation, and Stripe sales queue it when the signed paid webhook settles the order. Owners can configure a low-stock alert phone number under **Settings → WhatsApp delivery** and review queued, accepted, delivered and failed counts. Removing a customer deletes any queued WhatsApp receipts for that profile. Transient errors retry with backoff for up to 23 hours, and completed or failed jobs discard the message payload.

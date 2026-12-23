@@ -37,6 +37,10 @@ The product requirements document remains the broader scope reference. Check it 
 
 ## Current release / verification facts
 
+- On 23 December, direct read-only provider checks confirmed all three sandbox recurring prices, an active billing portal configuration, a paid Starter checkout and an active subscription. The connected merchant reported overdue requirements and disabled charges. The storefront sessions found were expired and unpaid. No enabled Stripe webhook endpoint ending in `/api/stripe/webhook` appeared in the endpoint list checked. Verify forwarding or a hosted destination before the next payment.
+- Meta returned OAuth 190/463 for the expired WhatsApp token. The local verify token and app secret were absent. After replacement, use Settings → Payments → Check connections, then confirm callback delivery and test one receipt with permission.
+- Owners can customize the storefront headline, HTTPS logo and colour. After the branding and diagnostics changes, 31 backend tests and 16 browser journeys passed, with 96.84% backend line coverage. Worker build passed.
+
 - On 23 December the local suite passed 30 backend tests and 16 Chromium journeys. Node 24 reported 97.45% line and 84.02% branch coverage across src/*.js. The Worker built successfully. The local stock check reported zero alerts across two business workspaces with a single variant between them.
 - The POS now releases stock after a definitive first Stripe session rejection. Ambiguous retries retain reservations. Billing handles delayed successful Checkout payments. These scenarios use provider fixtures.
 - The [Docker job for 1c4fda9](https://github.com/tech-raffay/RetailPilot/actions/runs/51365133877) passed on GitHub Actions. It built the image, waited for database readiness, created a demo and reopened it after replacing the container. Docker was unavailable on the local Windows machine.
